@@ -508,6 +508,15 @@ watch(assignPalletsDialog, (open) => {
 
 const handleAction = async (sto, action, mode = 'truckscale') => {
     if (action === 'assign_pallets') {
+        if (mode === 'floorscale' && !sto.truckscale?.truckscale_no) {
+            Swal.fire({
+                icon: 'error',
+                title: 'Pallet Assignment Failed',
+                text: 'Floorscale not yet synced. Please wait atleast 5 minutes or refresh the page.',
+            });
+            return;
+        }
+
         if (isFinalizedScale(sto)) {
             Swal.fire({
                 icon: 'error',
