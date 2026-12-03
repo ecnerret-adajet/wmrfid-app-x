@@ -6,7 +6,6 @@ import Moment from 'moment'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 const pageLoading = ref(false)
-const searchInput = ref('')
 const searchValue = ref('')
 const showCreateDialog = ref(false)
 
@@ -71,10 +70,17 @@ const headers = [
   { title: 'MFG DATE', key: 'mfg_date' },
   { title: 'QUANTITY', key: 'quantity', align: 'center' },
   { title: 'STATUS', key: 'commodity_status', sortable: false },
+  { title: 'RESERVED?', key: 'reserved_reference', sortable: false },
   { title: 'BIN LOCATION', key: 'bin_location', sortable: false },
   { title: 'LAYER', key: 'layer', sortable: false },
   { title: 'PUTAWAY DATE', key: 'qr_putaway_log', sortable: false },
 ]
+
+const reservationItems = value => Array.isArray(value) ? value : (value ? [value] : [])
+const isReservationFlagSet = value => value === true || value === 1 || value === '1'
+const isSelectable = item =>
+  !(isReservationFlagSet(item.is_sto_reserved) && reservationItems(item.sto_transaction_items).length > 0)
+  && !(isReservationFlagSet(item.is_reserved) && reservationItems(item.delivery_reserved_pallet).length > 0)
 
 const tableLoading = ref(false)
 const loadItems = ({ page, itemsPerPage, sortBy }) => {
@@ -104,6 +110,10 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
     .then((response) => {
       totalItems.value = response.data.total
       serverItems.value = response.data.data
+      const refreshedItems = new Map(serverItems.value.map(item => [item.id, item]))
+      selectedItems.value = selectedItems.value
+        .map(item => refreshedItems.get(item.id) ?? item)
+        .filter(isSelectable)
       tableLoading.value = false
     })
     .catch((error) => {
@@ -124,7 +134,7 @@ const handleSearch = () => {
 }
 
 const handleSelectionChange = (val) => {
-  selectedItems.value = val
+  selectedItems.value = val.filter(isSelectable)
 }
 
 const totalSelectedQuantity = computed(() =>
@@ -288,33 +298,46 @@ const handleCreateDispo = async (method) => {
 </script>
 
 <template>
-  <VRow>
+  <VCard variant="flat" border class="mb-5 position-relative bg-grey-75" 
+      style="border-left: 4px solid rgb(var(--v-theme-primary)) !important;
+      background-color: rgb(var(--v-table-header-color));">
+      <VCardText class="pa-4 pa-sm-6">
+          <VRow align="center" justify="space-between" class="ga-3">
+              <VCol cols="12" sm="8">
+                  <div class="d-flex align-center ga-4">
+                      <VAvatar color="primary" variant="tonal" rounded="lg" size="52">
+                          <VIcon icon="ri-thumb-up-line" size="28" />
+                      </VAvatar>
+                      <div>
+                          <div class="text-h4 font-weight-bold">Total Goods Status</div>
+                          <div class="text-body-2 text-medium-emphasis mt-1">
+                              Pallets tagged with goods status
+                          </div>
+                      </div>
+                  </div>
+              </VCol>
+              <VCol cols="12" sm="auto" class="d-flex justify-sm-end">
+                  <VChip color="primary" variant="tonal" size="large" prepend-icon="ri-file-list-3-line">
+                      {{ totalItems.toLocaleString('en-US') }} {{ totalItems === 1 ? 'item' : 'items' }}
+                  </VChip>
+              </VCol>
+          </VRow>
+      </VCardText>
+  </VCard>
+
+  <VRow class="align-center mt-4" dense>
     <VCol cols="12" md="3">
-      <v-skeleton-loader v-if="pageLoading" type="article" />
-      <v-card v-else class="pa-4" elevation="2" style="border-radius: 10px; background-color: #f9fafb;">
-        <div class="d-flex align-center">
-          <div
-            class="d-flex align-center justify-center mr-4"
-            style="width: 48px; height: 48px; background-color: #cae2fa; border-radius: 12px;"
-          >
-            <v-icon icon="ri-list-check" color="primary" size="24" />
-          </div>
-          <div>
-            <span class="text-subtitle-1 font-weight-bold text-grey-700">Total Goods Status</span>
-            <div class="text-h4 font-weight-bold text-primary mt-1">{{ totalItems }}</div>
-          </div>
-        </div>
-      </v-card>
+      <VTextField
+        v-model="searchValue"
+        placeholder="Search..."
+        append-inner-icon="ri-search-line"
+        single-line
+        hide-details
+        density="compact"
+        @keyup.enter="handleSearch"
+      />
     </VCol>
-  </VRow>
-
-  <div class="pa-4">
-    <h4 class="text-h5 font-weight-bold mb-2">Plant : <span class="font-bold text-primary">{{storageLocation?.plant?.plant_code}} - {{ storageLocation?.plant?.name }}</span></h4>
-    <h4 class="text-h5 font-weight-bold mb-2">Storage Location : <span class="font-bold text-primary">{{storageLocation?.code}} - {{ storageLocation?.name }}</span></h4>
-  </div>
-
-  <VRow class="align-center mb-3">
-    <VCol cols="12" md="3" class="d-flex align-center">
+    <VCol cols="12" md="3">
       <v-select
         label="Filter by Plant"
         density="compact"
@@ -326,19 +349,8 @@ const handleCreateDispo = async (method) => {
     </VCol>
     <VCol cols="12" md="2">
       <VTextField
-        v-model="searchInput"
-        placeholder="Search..."
-        append-inner-icon="ri-search-line"
-        single-line
-        hide-details
-        density="compact"
-        @keyup.enter="handleSearch"
-      />
-    </VCol>
-    <VCol cols="12" md="2">
-      <VTextField
         v-model="filters.dateFrom"
-        label="Date From"
+        label="Putaway Date From"
         type="date"
         density="compact"
         variant="outlined"
@@ -348,27 +360,30 @@ const handleCreateDispo = async (method) => {
     <VCol cols="12" md="2">
       <VTextField
         v-model="filters.dateTo"
-        label="Date To"
+        label="Putaway Date To"
         type="date"
         density="compact"
         variant="outlined"
         hide-details
       />
     </VCol>
-    <VCol cols="12" md="1" class="d-flex align-center">
+    <VCol cols="12" md="2">
       <v-btn
-          color="primary"
-          class="d-flex align-center"
-          prepend-icon="ri-search-eye-line"
-          @click="handleSearch"
+        block
+        color="primary"
+        prepend-icon="ri-search-eye-line"
+        @click="handleSearch"
       >
-          <template #prepend>
-              <v-icon color="white"></v-icon>
-          </template>
-          Search
+        <template #prepend>
+          <v-icon color="white"></v-icon>
+        </template>
+        Search
       </v-btn>
     </VCol>
-    <VCol cols="12" md="2" class="d-flex align-center">
+  </VRow>
+
+  <VRow class="align-center justify-end mt-1 mb-3" dense>
+    <VCol cols="12" md="2">
       <v-btn
         block
         color="warning"
@@ -379,8 +394,8 @@ const handleCreateDispo = async (method) => {
         Create QC Dispo
       </v-btn>
     </VCol>
-   
   </VRow>
+
 
   <v-dialog
     v-model="showCreateDialog"
@@ -579,7 +594,7 @@ const handleCreateDispo = async (method) => {
       :items-length="totalItems"
       :loading="tableLoading"
       item-value="id"
-      :search="searchValue"
+      :item-selectable="isSelectable"
       show-select
       return-object
       @update:options="loadItems"
@@ -611,6 +626,30 @@ const handleCreateDispo = async (method) => {
 
       <template #item.layer="{ item }">
         {{ item.position_in_block }}
+      </template>
+
+      <template #item.reserved_reference="{ item }">
+        <div class="d-flex flex-wrap ga-1 py-1">
+          <v-chip
+            v-for="(transactionItem, index) in reservationItems(item.sto_transaction_items)"
+            :key="`sto-${index}`"
+            size="small"
+            color="info"
+            variant="tonal"
+          >
+            {{ transactionItem.sto_transaction?.po_number ?? '-' }} - {{ transactionItem.quantity }} {{ transactionItem.uom }}
+          </v-chip>
+
+          <v-chip
+            v-for="(pallet, index) in reservationItems(item.delivery_reserved_pallet)"
+            :key="`delivery-${index}`"
+            size="small"
+            color="primary"
+            variant="tonal"
+          >
+            {{ pallet.delivery_document ?? '-' }} - {{ pallet.total_qty }} {{ pallet.uom }}
+          </v-chip>
+        </div>
       </template>
     </VDataTableServer>
   </VCard>

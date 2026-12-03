@@ -92,12 +92,16 @@ const proceedMapping = () => {
     <!-- <VerticalNavLink :item="{ title: 'Warehouse', icon: 'ri-route-line'}" @click="showMappingModal = true"/> -->
 
     <!-- Quality Control Section  -->
-    <VerticalNavSectionTitle v-if="authUserCan('can.view.qc.disposition') || authUserCan('can.view.quality.control')"
+    <VerticalNavSectionTitle v-if="authUserCan('can.view.qc.disposition') || authUserCan('can.view.quality.control') || authUserCan('can.qc.dispo.receive')"
         :item="{ heading: 'Quality Control' }" />
 
-     <VerticalNavLink v-if="authUserCan('can.view.quality.control')"
+    <VerticalNavLink v-if="authUserCan('can.view.quality.control')"
         :item="{ title: 'QC Inspection', icon: 'ri-database-2-line', 
         to: `/${authStore.user?.assigned_plant?.plant_code}/${authStore.user?.assigned_plant?.default_storage_location?.code}/1/qc-inspection`}"/>
+    
+    <VerticalNavLink v-if="authUserCan('can.qc.dispo.receive')"
+        :item="{ title: 'QC Dispo Requests', icon: 'ri-time-line', to: '/qc-dispo-requests' }" />
+
     <VerticalNavGroup v-if="authUserCan('can.view.qc.disposition')" :item="{ title: 'QC Disposition', icon: 'ri-test-tube-line' }">
         <VerticalNavLink v-if="authUserCan('can.view.qc.dispo.approval')" :item="{
             title: 'Pending Disposition',

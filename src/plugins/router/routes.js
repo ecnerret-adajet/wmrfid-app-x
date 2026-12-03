@@ -721,7 +721,17 @@ export const routes = [
               ],
             },
         },
-
+        {
+            path: 'qc-dispo-requests',
+            name: 'qc-dispo-requests',
+            component: () => import('@/pages/qualityControl/QcDispoRequests.vue'),
+            meta: {
+              pageTitle: 'QC Dispo Requests',
+              breadcrumbs: [
+                  { label: 'QC Disposition', link: '/qc-dispo-requests' },
+              ],
+            },
+        },
         {
             path: 'service-requests',
             name: 'service-requests',

@@ -211,51 +211,36 @@ const logItemsPageCount = computed(() => {
 </script>
 
 <template>
-  <VRow>
-    <VCol cols="12" md="3">
-      <v-skeleton-loader v-if="pageLoading" type="article" />
-      <v-card v-else class="pa-4" elevation="2" style="border-radius: 10px; background-color: #f9fafb;">
-        <div class="d-flex align-center">
-          <div
-            class="d-flex align-center justify-center mr-4"
-            style="width: 48px; height: 48px; background-color: #cae2fa; border-radius: 12px;"
-          >
-            <v-icon icon="ri-list-check" color="primary" size="24" />
-          </div>
-          <div>
-            <span class="text-subtitle-1 font-weight-bold text-grey-700">Total Postings</span>
-            <div class="text-h4 font-weight-bold text-primary mt-1">{{ totalItems }}</div>
-          </div>
-        </div>
-      </v-card>
-    </VCol>
-  </VRow>
+ 
+  <VCard variant="flat" border class="mb-5 position-relative bg-grey-75" 
+      style="border-left: 4px solid rgb(var(--v-theme-primary)) !important;
+      background-color: rgb(var(--v-table-header-color));">
+      <VCardText class="pa-4 pa-sm-6">
+          <VRow align="center" justify="space-between" class="ga-3">
+              <VCol cols="12" sm="8">
+                  <div class="d-flex align-center ga-4">
+                      <VAvatar color="primary" variant="tonal" rounded="lg" size="52">
+                          <VIcon icon="ri-task-line" size="28" />
+                      </VAvatar>
+                      <div>
+                          <div class="text-h4 font-weight-bold">Total Postings</div>
+                          <div class="text-body-2 text-medium-emphasis mt-1">
+                              Postings recorded
+                          </div>
+                      </div>
+                  </div>
+              </VCol>
+              <VCol cols="12" sm="auto" class="d-flex justify-sm-end">
+                  <VChip color="primary" variant="tonal" size="large" prepend-icon="ri-file-list-3-line">
+                      {{ totalItems.toLocaleString('en-US') }} {{ totalItems === 1 ? 'item' : 'items' }}
+                  </VChip>
+              </VCol>
+          </VRow>
+      </VCardText>
+  </VCard>
 
-  <div class="pa-4">
-    <h4 class="text-h5 font-weight-bold mb-2">Plant : <span class="font-bold text-primary">{{storageLocation?.plant?.plant_code}} - {{ storageLocation?.plant?.name }}</span></h4>
-    <h4 class="text-h5 font-weight-bold mb-2">Storage Location : <span class="font-bold text-primary">{{storageLocation?.code}} - {{ storageLocation?.name }}</span></h4>
-  </div>
-
-  <VRow class="align-center mb-3">
-    <VCol cols="12" md="2" class="d-flex align-center">
-      <v-select
-        label="Filter by Plant"
-        density="compact"
-        hide-details
-        :items="plantsOptions"
-        v-model="filters.plant_id"
-      />
-    </VCol>
-    <VCol cols="12" md="2" class="d-flex align-center">
-      <v-select
-        label="Filter by Storage Location"
-        density="compact"
-        hide-details
-        :items="storageLocations"
-        v-model="filters.sloc"
-      />
-    </VCol>
-    <VCol cols="12" md="2">
+  <VRow class="align-center mb-3" dense>
+    <VCol cols="12" md="4">
       <VTextField
         v-model="searchInput"
         placeholder="Search movement type, batch..."
@@ -266,6 +251,42 @@ const logItemsPageCount = computed(() => {
         @keyup.enter="handleSearch"
       />
     </VCol>
+    <VCol cols="12" md="3" class="d-flex align-center">
+      <v-select
+        label="Filter by Plant"
+        density="compact"
+        hide-details
+        :items="plantsOptions"
+        v-model="filters.plant_id"
+      />
+    </VCol>
+    <VCol cols="12" md="3" class="d-flex align-center">
+      <v-select
+        label="Filter by Storage Location"
+        density="compact"
+        hide-details
+        :items="storageLocations"
+        v-model="filters.sloc"
+      />
+    </VCol>
+    
+    <VCol cols="12" md="2" class="d-flex align-center">
+      <v-btn
+        class="flex-grow-1 mr-2"
+        :loading="pageLoading"
+        prepend-icon="ri-search-line"
+        color="primary"
+        @click="handleSearch"
+      >
+        <template v-slot:loader>
+          <v-progress-circular indeterminate color="white" size="24" />
+        </template>
+        Search
+      </v-btn>
+    </VCol>
+  </VRow>
+
+  <VRow class="align-center mb-3" dense>
     <VCol cols="12" md="2">
       <VTextField
         v-model="filters.dateFrom"
@@ -286,30 +307,8 @@ const logItemsPageCount = computed(() => {
         hide-details
       />
     </VCol>
-    <VCol cols="12" md="2" class="d-flex align-center">
-      <v-btn
-        class="flex-grow-1 mr-2"
-        :loading="pageLoading"
-        prepend-icon="ri-search-line"
-        color="primary"
-        @click="handleSearch"
-      >
-        <template v-slot:loader>
-          <v-progress-circular indeterminate color="white" size="24" />
-        </template>
-        Search
-      </v-btn>
-      <!-- <v-btn
-        class="flex-grow-1"
-        prepend-icon="ri-equalizer-line"
-        variant="tonal"
-        color="primary"
-        @click="filterModalOpen"
-      >
-        Filter
-      </v-btn> -->
-    </VCol>
   </VRow>
+
   <VCard>
     <VDataTableServer
       v-model:items-per-page="itemsPerPage"
@@ -344,7 +343,7 @@ const logItemsPageCount = computed(() => {
 
       <template #item.bin_location="{ item }">
           <span v-if="item.designated_block">
-              {{ item.designated_block.label }}<span v-if="item.designated_block.lot"> - {{ item.designated_block.lot.label }}</span>
+              {{ item.designated_block?.lot?.label }}<span v-if="item.designated_block?.lot"> - {{ item.designated_block?.label }}</span>
           </span>
           <span v-else>--</span>
       </template>

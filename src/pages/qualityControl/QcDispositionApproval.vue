@@ -11,13 +11,10 @@ const searchValue = ref('')
 const showApprovalDialog = ref(false)
 
 const plantsOptions = ref([])
-const storageLocations = ref([])
 const todayStr = Moment().format('YYYY-MM-DD')
 const filters = reactive({ 
   plant_id: null, 
   plant_code: null, 
-  storage_locations: [], 
-  storage_location_id: null,
   dateFrom: todayStr,
   dateTo: todayStr
 })
@@ -30,7 +27,6 @@ const page = ref(1)
 const sortQuery = ref('-created_at')
 
 const lastOptions = ref({})
-
 const storageLocation = ref(null)
 
 onMounted(() => loadPlants())
@@ -43,20 +39,14 @@ const loadPlants = async () => {
     })
     plantsOptions.value = (response.data.plants ?? [])
       .filter(item => item.name !== null)
-      .map(item => ({ value: item.id, title: item.name, plant_code: item.plant_code, storage_locations: item.storage_locations }))
-    if (plantsOptions.value.length > 0) {
-      filters.plant_id = plantsOptions.value[0].value
-      filters.plant_code = plantsOptions.value[0].plant_code
-      filters.storage_locations = plantsOptions.value[0].storage_locations
-    }
-    storageLocations.value = filters.storage_locations.map(item => ({ value: item.id, title: item.name, code: item.code, plant_code: item.plant_code }))
-    if (filters.storage_locations.length > 0) {
-      filters.storage_location_id = filters.storage_locations[0].value
-    }
-
+      .map(item => ({ value: item.id, title: item.name, plant_code: item.plant_code }))
     const locations = response.data.storage_locations ?? []
     if (locations.length > 0) {
       storageLocation.value = locations[0]
+    }
+    if (plantsOptions.value.length > 0) {
+      filters.plant_id = plantsOptions.value[0].value
+      handlePlantChange(filters.plant_id)
     }
   } catch (error) {
     console.error(error)
@@ -75,8 +65,15 @@ const headers = [
 ]
 
 const tableLoading = ref(false)
+let inventoryRequest = 0
 const loadItems = ({ page, itemsPerPage, sortBy }) => {
-  if (!filters.plant_id) return
+  const requestId = ++inventoryRequest
+  if (!filters.plant_id) {
+    serverItems.value = []
+    totalItems.value = 0
+    tableLoading.value = false
+    return
+  }
   tableLoading.value = true
 
   if (sortBy && sortBy.length > 0) {
@@ -100,14 +97,25 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
     },
   })
     .then((response) => {
+      if (requestId !== inventoryRequest) return
       totalItems.value = response.data.total
       serverItems.value = response.data.data
       tableLoading.value = false
     })
     .catch((error) => {
+      if (requestId !== inventoryRequest) return
       console.error(error)
       tableLoading.value = false
     })
+}
+
+const handlePlantChange = (plantId) => {
+  const selectedPlant = plantsOptions.value.find(plant => plant.value === plantId)
+  filters.plant_code = selectedPlant?.plant_code ?? null
+  selectedItems.value = []
+  serverItems.value = []
+  totalItems.value = 0
+  loadItems({ page: page.value, itemsPerPage: itemsPerPage.value, sortBy: [] })
 }
 
 const handleSearch = () => {
@@ -278,37 +286,42 @@ const handleApprove = async (method) => {
 </script>
 
 <template>
-  <VRow>
-    <VCol cols="12" md="3">
-      <v-skeleton-loader v-if="pageLoading" type="article" />
-      <v-card v-else class="pa-4" elevation="2" style="border-radius: 10px; background-color: #f9fafb;">
-        <div class="d-flex align-center">
-          <div
-            class="d-flex align-center justify-center mr-4"
-            style="width: 48px; height: 48px; background-color: #cae2fa; border-radius: 12px;"
-          >
-            <v-icon icon="ri-checkbox-circle-line" color="primary" size="24" />
-          </div>
-          <div>
-            <span class="text-subtitle-1 font-weight-bold text-grey-700">Total For Approval</span>
-            <div class="text-h4 font-weight-bold text-primary mt-1">{{ totalItems }}</div>
-          </div>
-        </div>
-      </v-card>
-    </VCol>
-  </VRow>
+  <VCard variant="flat" border class="mb-5 position-relative bg-grey-75" 
+      style="border-left: 4px solid rgb(var(--v-theme-warning)) !important;
+      background-color: rgb(var(--v-table-header-color));">
+      <VCardText class="pa-4 pa-sm-6">
+          <VRow align="center" justify="space-between" class="ga-3">
+              <VCol cols="12" sm="8">
+                  <div class="d-flex align-center ga-4">
+                      <VAvatar color="warning" variant="tonal" rounded="lg" size="52">
+                          <VIcon icon="ri-time-line" size="28" />
+                      </VAvatar>
+                      <div>
+                          <div class="text-h4 font-weight-bold">Total For Approval</div>
+                          <div class="text-body-2 text-medium-emphasis mt-1">
+                              Pending approval
+                          </div>
+                      </div>
+                  </div>
+              </VCol>
+              <VCol cols="12" sm="auto" class="d-flex justify-sm-end">
+                  <VChip
+                    color="warning"
+                    variant="tonal"
+                    size="large"
+                    prepend-icon="ri-file-list-3-line"
+                  >
+                    <span class="text-black">
+                      {{ totalItems.toLocaleString('en-US') }} {{ totalItems === 1 ? 'item' : 'items' }}
+                    </span>
+                  </VChip>
+              </VCol>
+          </VRow>
+      </VCardText>
+  </VCard>
 
-  <VRow class="align-center mb-3">
-    <VCol cols="12" md="3" class="d-flex align-center">
-      <v-select
-        label="Filter by Plant"
-        density="compact"
-        hide-details
-        :items="plantsOptions.length > 1 ? [{ title: 'All', value: null }, ...plantsOptions] : plantsOptions"
-        v-model="filters.plant_id"
-      />
-    </VCol>
-    <VCol cols="12" md="3">
+  <VRow class="align-center mb-3" dense>
+    <VCol cols="12" md="5">
       <VTextField
         v-model="searchInput"
         placeholder="Search..."
@@ -316,6 +329,16 @@ const handleApprove = async (method) => {
         single-line
         hide-details
         density="compact"
+      />
+    </VCol>
+    <VCol cols="12" md="3" class="d-flex align-center">
+      <v-select
+        label="Filter by Plant"
+        density="compact"
+        hide-details
+        :items="plantsOptions"
+        v-model="filters.plant_id"
+        @update:model-value="handlePlantChange"
       />
     </VCol>
     <VCol cols="12" md="2">
@@ -338,6 +361,10 @@ const handleApprove = async (method) => {
         hide-details
       />
     </VCol>
+    
+  </VRow>
+
+  <VRow class="align-center justify-end mb-3" dense>
     <VCol cols="12" md="1" class="d-flex align-center">
       <v-btn
         block
