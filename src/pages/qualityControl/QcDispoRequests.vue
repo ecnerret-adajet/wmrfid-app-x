@@ -1,12 +1,17 @@
 <script setup>
 import Loader from '@/components/Loader.vue'
 import Toast from '@/components/Toast.vue'
+import { useAuthorization } from '@/composables/useAuthorization'
 import ApiService from '@/services/ApiService'
 import JwtService from '@/services/JwtService'
 import axios from 'axios'
 import Moment from 'moment'
 import { computed, onMounted, reactive, ref } from 'vue'
 
+const { authUserCan } = useAuthorization()
+const canCancelDisposition = computed(() => authUserCan('can.cancel.qc.dispo.requests'))
+const canCancelReceiving = computed(() => authUserCan('can.cancel.qc.receive'))
+const showReceiving = computed(() => canCancelReceiving.value || !canCancelDisposition.value)
 const pageLoading = ref(false)
 const searchValue = ref('')
 const showCreateDialog = ref(false)
@@ -26,8 +31,13 @@ const filters = reactive({
 
 
 const selectedRequest = ref(null)
+const isDispositionCancelled = request =>
+  Boolean(request?.latest_goods_movement_log313?.cancel_material_document)
+const selectedDispositionCancelled = computed(() => isDispositionCancelled(selectedRequest.value))
+const hasActiveReceiptFor = request =>
+  Boolean(request?.latest_goods_movement_log315?.material_document && !request?.latest_goods_movement_log315?.cancel_material_document)
 const hasActiveReceipt = computed(() =>
-  Boolean(selectedRequest.value?.latest_goods_movement_log315?.material_document && !selectedRequest.value?.latest_goods_movement_log315?.cancel_material_document)
+  hasActiveReceiptFor(selectedRequest.value)
 )
 const serverItems = ref([])
 const totalItems = ref(0)
@@ -65,15 +75,23 @@ const headers = [
   { title: 'MATDOC YEAR', key: 'material_document_year', sortable: false },
   { title: 'DOCUMENT DATE', key: 'document_date', sortable: false },
   { title: 'POSTING DATE', key: 'posting_date', sortable: false },
+  { title: 'TR NO.', key: 'tr_no', sortable: false },
+  { title: 'TO NO.', key: 'to_no', sortable: false },
   { title: 'NO. OF PALLETS', key: 'no_of_pallets', sortable: false },
   { title: 'REMARKS', key: 'remarks', sortable: false },
   { title: 'REQUESTED BY', key: 'requested_by', sortable: false },
+  { title: 'CREATED AT', key: 'created_at', sortable: false },
   { title: 'STATUS', key: 'status', sortable: false },
 
 ]
 
 const tableLoading = ref(false)
 const tableError = ref('')
+const cancelDispositionDialog = ref(false)
+const cancelDispositionTarget = ref(null)
+const cancelDispositionDate = ref(null)
+const cancelDispositionSubmitting = ref(false)
+const cancelDispositionErrors = ref([])
 let inventoryRequest = 0
 const loadItems = ({ page, itemsPerPage, sortBy }) => {
   const requestId = ++inventoryRequest
@@ -159,12 +177,75 @@ const handleSearch = () => {
   });
 }
 
-const requestItems = computed(() => Array.isArray(selectedRequest.value?.items) ? selectedRequest.value.items : [])
-const movementLogs = computed(() => {
-  const logs = selectedRequest.value?.goods_movement_log315
-  if (!Array.isArray(logs)) return []
+const isRequestCancellable = request =>
+  Boolean(request?.material_document
+    && Array.isArray(request.items)
+    && request.items.some(item => item.cancel !== true && item.cancel !== 1 && item.cancel !== '1')
+    && !isDispositionCancelled(request)
+    && !hasActiveReceiptFor(request))
 
-  return logs.filter(log => log != null).map(log => {
+const openCancelDispositionDialog = request => {
+  cancelDispositionTarget.value = request
+  cancelDispositionDate.value = Moment().format('YYYY-MM-DD')
+  cancelDispositionErrors.value = []
+  cancelDispositionDialog.value = true
+}
+
+const closeCancelDispositionDialog = () => {
+  cancelDispositionDialog.value = false
+  cancelDispositionTarget.value = null
+  cancelDispositionDate.value = null
+  cancelDispositionErrors.value = []
+}
+
+const confirmCancelDisposition = async () => {
+  const target = cancelDispositionTarget.value
+  if (!target || cancelDispositionSubmitting.value) return
+  if (!target.latest_goods_movement_log313) {
+    cancelDispositionErrors.value = ['No latest goods movement log 313 found.']
+    return
+  }
+  if (isDispositionCancelled(target)) {
+    cancelDispositionErrors.value = ['The latest 313 goods movement has already been cancelled.']
+    return
+  }
+  cancelDispositionSubmitting.value = true
+  cancelDispositionErrors.value = []
+  try {
+    const { data } = await ApiService.post('quality-control/cancel-313', {
+      // pass the movement log 313 as target id
+      id: target.latest_goods_movement_log313?.id,
+      cancel_date: cancelDispositionDate.value,
+    })
+    const errors = [...(data?.errors ?? []), ...(data?.errors_913 ?? [])]
+
+    if (data?.status === 'S') {
+      toast.value = {
+        message: data.only_913
+          ? `Linked ALC 913 ${target.linked913?.material_document ?? ''} cancelled successfully.`
+          : `Goods movement ${target.material_document ?? ''} cancelled successfully.`,
+        color: 'success',
+        show: true,
+      }
+      closeCancelDispositionDialog()
+      loadItems({ page: page.value, itemsPerPage: itemsPerPage.value, sortBy: [] })
+    } else {
+      cancelDispositionErrors.value = errors.length
+        ? errors.map(error => error.MESSAGE || error.message).filter(Boolean)
+        : ['Failed to cancel the goods movement.']
+    }
+  } catch (error) {
+    console.error('Failed to cancel QC disposition:', error)
+    cancelDispositionErrors.value = [error.response?.data?.message || 'Failed to cancel the goods movement.']
+  } finally {
+    cancelDispositionSubmitting.value = false
+  }
+}
+
+const requestItems = computed(() => Array.isArray(selectedRequest.value?.items) ? selectedRequest.value.items : [])
+const formatMovementLogs = logs => {
+  const entries = Array.isArray(logs) ? logs : (logs ? [logs] : [])
+  return entries.filter(log => log != null).map(log => {
     const cancellations = new Map()
     const entries = [log, ...(Array.isArray(log.items) ? log.items : [])]
     for (const entry of entries) {
@@ -176,6 +257,16 @@ const movementLogs = computed(() => {
     }
     return { log, cancellations: Array.from(cancellations, ([document, date]) => ({ document, date })) }
   })
+}
+const movementLogHistory = computed(() => {
+  const history = []
+  if (canCancelDisposition.value) {
+    history.push({ type: '313', logs: formatMovementLogs(selectedRequest.value?.goods_movement_log313) })
+  }
+  if (showReceiving.value) {
+    history.push({ type: '315', logs: formatMovementLogs(selectedRequest.value?.goods_movement_log315) })
+  }
+  return history
 })
 const totalSelectedQuantity = computed(() => {
   if (!Array.isArray(selectedRequest.value?.items) || requestItems.value.some(item =>
@@ -206,6 +297,10 @@ const openCreateDialog = (item) => {
 
 const handleReceive = async (method) => {
   if (dispoLoading.value || postingAttempted.value || (method !== 'simulate' && !simulateCompleted.value)) return
+  if (selectedDispositionCancelled.value) {
+    dialogAlert.value = { show: true, type: 'error', message: 'Receiving is unavailable because the latest 313 goods movement was cancelled.' }
+    return
+  }
   if (hasActiveReceipt.value) {
     dialogAlert.value = { show: true, type: 'error', message: 'This request has already been received.' }
     return
@@ -318,6 +413,10 @@ const closeCancelDialog = () => {
 const confirmCancelReceiving = async () => {
   if (cancelSubmitting.value || cancelOutcomeUnknown.value) return
   const target = cancelTarget.value
+  if (isDispositionCancelled(target)) {
+    cancelErrors.value = ['Receiving cancellation is unavailable because the latest 313 goods movement was cancelled.']
+    return
+  }
   const transfer = target?.stock_transfer315
   if (!target?.receiving_material_document || !transfer?.id || !transfer.material_document
     || String(transfer.material_document) !== String(target.receiving_material_document)) {
@@ -467,7 +566,7 @@ const confirmCancelReceiving = async () => {
       <v-card-title class="text-h6 font-weight-bold pa-4">
         QC Disposition Request
         <v-alert
-            v-if="!hasActiveReceipt"
+            v-if="showReceiving && !hasActiveReceipt && !selectedDispositionCancelled"
             text="Simulate and post QC disposition request to receive"
             type="info"
             variant="tonal"
@@ -475,6 +574,9 @@ const confirmCancelReceiving = async () => {
       </v-card-title>
       <v-divider />
       <v-card-text class="pa-4">
+        <v-alert v-if="selectedDispositionCancelled" type="warning" variant="tonal" class="mb-4">
+          The latest 313 goods movement was cancelled. Receiving actions are unavailable.
+        </v-alert>
         <v-alert v-if="dialogAlert.show" :type="dialogAlert.type" variant="tonal" class="mb-4">
           {{ dialogAlert.message }}
           <ul v-if="simulationErrors.length" class="ml-4 mt-1">
@@ -498,6 +600,7 @@ const confirmCancelReceiving = async () => {
           variant="outlined"
           class="mb-3"
           hide-details="auto"
+          :readonly="!showReceiving || selectedDispositionCancelled"
           :disabled="dispoLoading || postingAttempted"
           @update:model-value="simulateCompleted = false; dialogAlert.show = false"
         />
@@ -510,7 +613,7 @@ const confirmCancelReceiving = async () => {
             variant="outlined"
             class="mb-3"
             hide-details="auto"
-            :readonly="dispoLoading || postingAttempted || hasActiveReceipt"
+            :readonly="!showReceiving || selectedDispositionCancelled || dispoLoading || postingAttempted || hasActiveReceipt"
             @update:model-value="simulateCompleted = false; dialogAlert.show = false"
         />
 
@@ -522,7 +625,7 @@ const confirmCancelReceiving = async () => {
             variant="outlined"
             class="mb-3"
             hide-details="auto"
-            :readonly="dispoLoading || postingAttempted || hasActiveReceipt"
+            :readonly="!showReceiving || selectedDispositionCancelled || dispoLoading || postingAttempted || hasActiveReceipt"
             @update:model-value="simulateCompleted = false; dialogAlert.show = false"
         />
        
@@ -592,33 +695,35 @@ const confirmCancelReceiving = async () => {
 
       <v-divider />
       <v-card-text class="pa-4">
-        <div class="text-subtitle-1 font-weight-bold mb-3">315 Material Document History</div>
-        <div v-if="!movementLogs.length" class="text-medium-emphasis">No material document logs available.</div>
-        <v-timeline v-else side="end" align="start" density="compact">
-          <v-timeline-item
-            v-for="({ log, cancellations }, index) in movementLogs"
-            :key="log.id ?? index"
-            :dot-color="cancellations.length ? 'error' : 'primary'"
-            size="small"
-          >
-            <v-card variant="outlined" class="mb-3">
-              <v-card-text class="pa-3">
-                <div class="d-flex flex-wrap align-center ga-2 mb-2">
-                  <span class="font-weight-bold">Material Document: {{ log.material_document ?? '--' }}</span>
-                  <v-chip v-if="cancellations.length" size="small" color="error" variant="tonal">Cancelled</v-chip>
-                </div>
-                <div>Year: {{ log.material_document_year ?? '--' }}</div>
-                <div>Posting Date: {{ log.posting_date ?? '--' }}</div>
-                <div>Document Date: {{ log.document_date ?? '--' }}</div>
-                <div v-for="cancellation in cancellations" :key="cancellation.document" class="mt-2">
-                    Cancellation MatDoc:
-                    <span class="text-error font-weight-medium">{{ cancellation.document }}</span>
-                    <span v-if="cancellation.date"> ({{ cancellation.date }})</span>
-                </div>
-              </v-card-text>
-            </v-card>
-          </v-timeline-item>
-        </v-timeline>
+        <div v-for="group in movementLogHistory" :key="group.type" class="mb-4">
+          <div class="text-subtitle-1 font-weight-bold mb-3">{{ group.type }} Material Document History</div>
+          <div v-if="!group.logs.length" class="text-medium-emphasis">No material document logs available.</div>
+          <v-timeline v-else side="end" align="start" density="compact">
+            <v-timeline-item
+              v-for="({ log, cancellations }, index) in group.logs"
+              :key="log.id ?? index"
+              :dot-color="cancellations.length ? 'error' : 'primary'"
+              size="small"
+            >
+              <v-card variant="outlined" class="mb-3">
+                <v-card-text class="pa-3">
+                  <div class="d-flex flex-wrap align-center ga-2 mb-2">
+                    <span class="font-weight-bold">Material Document: {{ log.material_document ?? '--' }}</span>
+                    <v-chip v-if="cancellations.length" size="small" color="error" variant="tonal">Cancelled</v-chip>
+                  </div>
+                  <div>Year: {{ log.material_document_year ?? '--' }}</div>
+                  <div>Posting Date: {{ log.posting_date ?? '--' }}</div>
+                  <div>Document Date: {{ log.document_date ?? '--' }}</div>
+                  <div v-for="cancellation in cancellations" :key="cancellation.document" class="mt-2">
+                      Cancellation MatDoc:
+                      <span class="text-error font-weight-medium">{{ cancellation.document }}</span>
+                      <span v-if="cancellation.date"> ({{ cancellation.date }})</span>
+                  </div>
+                </v-card-text>
+              </v-card>
+            </v-timeline-item>
+          </v-timeline>
+        </div>
       </v-card-text>
 
       <v-card-actions class="pa-4">
@@ -632,7 +737,7 @@ const confirmCancelReceiving = async () => {
         </v-btn>
         <v-spacer />
         <v-btn
-          v-if="!hasActiveReceipt"
+          v-if="showReceiving && !hasActiveReceipt && !selectedDispositionCancelled"
           color="secondary"
           variant="outlined"
           :disabled="dispoLoading || postingAttempted"
@@ -642,7 +747,7 @@ const confirmCancelReceiving = async () => {
           Simulate
         </v-btn>
         <v-btn
-          v-if="!hasActiveReceipt && (simulateCompleted || postingAttempted)"
+          v-if="showReceiving && !hasActiveReceipt && !selectedDispositionCancelled && (simulateCompleted || postingAttempted)"
           class="px-6"
           color="primary"
           variant="outlined"
@@ -651,6 +756,40 @@ const confirmCancelReceiving = async () => {
           @click="handleReceive('')"
         >
           Post
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+
+  <v-dialog v-model="cancelDispositionDialog" max-width="520" persistent>
+    <v-card>
+      <v-card-title class="text-h6 font-weight-bold">Cancel QC Disposition</v-card-title>
+      <v-divider />
+      <v-card-text>
+        <p class="mb-4">
+          This will reverse material document
+          <strong>{{ cancelDispositionTarget?.material_document ?? '--' }}</strong> (movement type 313)
+          and its linked ALC 913, if posted. This action cannot be undone.
+        </p>
+        <VTextField
+          v-model="cancelDispositionDate"
+          type="date"
+          label="Cancel Date (optional)"
+          :max="Moment().format('YYYY-MM-DD')"
+          density="compact"
+          hide-details
+        />
+        <v-alert v-if="cancelDispositionErrors.length" type="error" density="compact" class="mt-4">
+          <div v-for="(error, index) in cancelDispositionErrors" :key="index">{{ error }}</div>
+        </v-alert>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="outlined" color="secondary" :disabled="cancelDispositionSubmitting" @click="closeCancelDispositionDialog">
+          Close
+        </v-btn>
+        <v-btn color="error" :loading="cancelDispositionSubmitting" :disabled="cancelDispositionSubmitting" @click="confirmCancelDisposition">
+          Confirm Cancel
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -715,6 +854,10 @@ const confirmCancelReceiving = async () => {
             <span>DOCUMENT</span><br />
             <span>DATE</span>
         </template>
+         <template #header.no_of_pallets="{ column }">
+            <span>NO. OF</span><br />
+            <span>PALLETS</span>
+        </template>
       <template #item.action="{ item }">
         <v-menu location="end">
           <template #activator="{ props: menuProps }">
@@ -722,7 +865,20 @@ const confirmCancelReceiving = async () => {
           </template>
           <v-list>
             <v-list-item prepend-icon="ri-eye-line" @click="openCreateDialog(item)">View Details</v-list-item>
-            <v-list-item v-if="hasActiveReceipt" prepend-icon="ri-close-circle-line" @click="openCancelDialog(item)">Cancel Receiving</v-list-item>
+            <v-list-item
+              v-if="canCancelDisposition && isRequestCancellable(item)"
+              prepend-icon="ri-close-circle-line"
+              @click="openCancelDispositionDialog(item)"
+            >
+              Cancel
+            </v-list-item>
+            <v-list-item
+              v-if="canCancelReceiving && hasActiveReceiptFor(item) && !isDispositionCancelled(item)"
+              prepend-icon="ri-close-circle-line"
+              @click="openCancelDialog(item)"
+            >
+              Cancel Receiving
+            </v-list-item>
           </v-list>
         </v-menu>
       </template>
@@ -737,11 +893,55 @@ const confirmCancelReceiving = async () => {
       <template #item.requested_by="{ item }">
         {{ item.user?.name }}
       </template>
+      <template #item.tr_no="{ item }">
+        {{ item.latest_goods_movement_log313?.movement_transfer_request?.transaction_no }}
+      </template>
+      <template #item.to_no="{ item }">
+        <span v-if="item.latest_goods_movement_log313?.movement_transfer_request?.movement_transfer_order?.transaction_no">
+          {{ item.latest_goods_movement_log313?.movement_transfer_request?.movement_transfer_order?.transaction_no }}
+        </span>
+        <v-chip
+          v-else
+          size="small"
+          color="warning"
+          variant="tonal"
+        >
+          Pending
+        </v-chip>
+      </template>
+      <template #item.created_at="{ item }">
+        {{ item.created_at ? Moment(item.created_at).format('MM/DD/YY hh:mm A') : '' }}
+      </template>
 
         <template #item.status="{ item }">
             <div class="d-flex flex-column align-start ga-1 py-1">
-                <!-- Case 1: Active Receiving Document Exists -->
-                <template v-if="item.latest_goods_movement_log315?.material_document && !item.latest_goods_movement_log315?.cancel_material_document">
+              <div v-if="canCancelDisposition" class="d-flex flex-column align-start ga-1">
+                <span v-if="showReceiving" class="text-caption font-weight-bold">313</span>
+                <template v-if="isDispositionCancelled(item)">
+                    <v-chip
+                        size="small"
+                        color="error"
+                        variant="tonal"
+                        prepend-icon="ri-close-circle-line"
+                    >
+                        Cancelled
+                    </v-chip>
+                    <div class="d-flex align-center ga-1 text-caption text-error ps-1">
+                        <v-icon size="13" icon="ri-close-circle-line" />
+                        <span class="text-decoration-line-through">
+                            {{ item.latest_goods_movement_log313?.material_document }}
+                        </span>
+                    </div>
+                </template>
+                <v-chip v-else-if="item.latest_goods_movement_log313?.material_document" size="small" color="primary" variant="tonal">
+                  Submitted
+                </v-chip>
+                <span v-else class="text-medium-emphasis">--</span>
+              </div>
+
+              <div v-if="showReceiving" class="d-flex flex-column align-start ga-1">
+                <span v-if="canCancelDisposition" class="text-caption font-weight-bold">315</span>
+                <template v-if="hasActiveReceiptFor(item)">
                 <v-chip
                     size="small"
                     color="success"
@@ -759,7 +959,9 @@ const confirmCancelReceiving = async () => {
                 </div>
                 </template>
 
-                <!-- Case 2: Pending Receiving (Fresh OR Re-opened after Cancellation) -->
+                <v-chip v-else-if="isDispositionCancelled(item)" size="small" color="error" variant="tonal">
+                  Cancelled by ALC
+                </v-chip>
                 <template v-else>
                     <v-chip
                         size="small"
@@ -770,7 +972,6 @@ const confirmCancelReceiving = async () => {
                         For Receiving
                     </v-chip>
 
-                <!-- Audit Trail if a Previous Receiving Matdoc was Cancelled -->
                 <v-tooltip
                     v-if="item.latest_goods_movement_log315?.cancel_material_document"
                     text="Previous receiving document was cancelled; awaiting re-receiving"
@@ -789,6 +990,7 @@ const confirmCancelReceiving = async () => {
                     </template>
                 </v-tooltip>
                 </template>
+              </div>
             </div>
         </template>
 

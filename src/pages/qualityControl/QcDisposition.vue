@@ -1,10 +1,12 @@
 <script setup>
 import ApiService from '@/services/ApiService'
 import JwtService from '@/services/JwtService'
+import QcDispoRequests from './QcDispoRequests.vue'
 import axios from 'axios'
 import Moment from 'moment'
 import { computed, onMounted, reactive, ref } from 'vue'
 
+const activeTab = ref('pallet-list')
 const pageLoading = ref(false)
 const searchValue = ref('')
 const showCreateDialog = ref(false)
@@ -298,6 +300,13 @@ const handleCreateDispo = async (method) => {
 </script>
 
 <template>
+  <v-tabs v-model="activeTab" color="primary" class="mb-4">
+    <v-tab value="pallet-list">Pallet List</v-tab>
+    <v-tab value="disposition-requests">Disposition Requests</v-tab>
+  </v-tabs>
+
+  <v-window v-model="activeTab">
+    <v-window-item value="pallet-list">
   <VCard variant="flat" border class="mb-5 position-relative bg-grey-75" 
       style="border-left: 4px solid rgb(var(--v-theme-primary)) !important;
       background-color: rgb(var(--v-table-header-color));">
@@ -653,4 +662,10 @@ const handleCreateDispo = async (method) => {
       </template>
     </VDataTableServer>
   </VCard>
+    </v-window-item>
+
+    <v-window-item value="disposition-requests">
+      <QcDispoRequests />
+    </v-window-item>
+  </v-window>
 </template>
