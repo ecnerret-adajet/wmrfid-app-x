@@ -107,10 +107,10 @@ const proceedMapping = () => {
             title: 'Pending Disposition',
             to: '/qc-disposition/approvals',
         }" />
-        <VerticalNavLink v-if="authUserCan('can.view.qc.postings')" :item="{
+        <!-- <VerticalNavLink v-if="authUserCan('can.view.qc.postings')" :item="{
             title: 'Disposition List',
             to: '/qc-disposition/postings',
-        }" />
+        }" /> -->
         <VerticalNavLink v-if="authUserCan('can.view.qc.postings')" :item="{
             title: 'Return Deliveries',
             to: '/return-deliveries/dispositions',

@@ -1,4 +1,5 @@
 <script setup>
+import Loader from '@/components/Loader.vue'
 import ApiService from '@/services/ApiService'
 import JwtService from '@/services/JwtService'
 import axios from 'axios'
@@ -6,20 +7,24 @@ import Moment from 'moment'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 const pageLoading = ref(false)
+const plantsLoading = ref(false)
 const searchInput = ref('')
 const searchValue = ref('')
 const showApprovalDialog = ref(false)
 
 const plantsOptions = ref([])
+const storageLocations = ref([])
 const todayStr = Moment().format('YYYY-MM-DD')
 const filters = reactive({ 
   plant_id: null, 
-  plant_code: null, 
+  plant_code: null,
+  sloc: null,
   dateFrom: todayStr,
   dateTo: todayStr
 })
 
 const selectedItems = ref([])
+const selectionError = ref('')
 const serverItems = ref([])
 const totalItems = ref(0)
 const itemsPerPage = ref(50)
@@ -32,6 +37,7 @@ const storageLocation = ref(null)
 onMounted(() => loadPlants())
 
 const loadPlants = async () => {
+  plantsLoading.value = true
   try {
     const token = JwtService.getToken()
     const response = await axios.get('/managed-plant-storage-locations', {
@@ -39,21 +45,20 @@ const loadPlants = async () => {
     })
     plantsOptions.value = (response.data.plants ?? [])
       .filter(item => item.name !== null)
-      .map(item => ({ value: item.id, title: item.name, plant_code: item.plant_code }))
-    const locations = response.data.storage_locations ?? []
-    if (locations.length > 0) {
-      storageLocation.value = locations[0]
-    }
+      .map(item => ({ value: item.id, title: item.name, plant_code: item.plant_code, storage_locations: item.storage_locations ?? [] }))
     if (plantsOptions.value.length > 0) {
       filters.plant_id = plantsOptions.value[0].value
       handlePlantChange(filters.plant_id)
     }
   } catch (error) {
     console.error(error)
+  } finally {
+    plantsLoading.value = false
   }
 }
 
 const headers = [
+  { title: 'MATDOC', key: 'material_document' },
   { title: 'BATCH', key: 'batch' },
   { title: 'MATERIAL', key: 'material_id' },
   { title: 'PHYSICAL ID', key: 'physical_id' },
@@ -65,13 +70,20 @@ const headers = [
 ]
 
 const tableLoading = ref(false)
+const tableError = ref('')
 let inventoryRequest = 0
 const loadItems = ({ page, itemsPerPage, sortBy }) => {
   const requestId = ++inventoryRequest
-  if (!filters.plant_id) {
+  tableError.value = ''
+  if (!filters.plant_id || !filters.plant_code || !filters.sloc) {
     serverItems.value = []
     totalItems.value = 0
     tableLoading.value = false
+    if (filters.plant_id && !filters.plant_code) {
+      tableError.value = 'The selected plant does not have a plant code.'
+    } else if (filters.plant_id && !filters.sloc) {
+      tableError.value = 'The selected plant does not have a storage location.'
+    }
     return
   }
   tableLoading.value = true
@@ -83,7 +95,7 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
     sortQuery.value = '-created_at'
   }
 
-  ApiService.query('inventories/fetch-inventories', {
+  ApiService.query(`quality-control/disposition-items/${encodeURIComponent(filters.plant_code)}/${encodeURIComponent(filters.sloc)}`, {
     params: {
       page,
       itemsPerPage,
@@ -91,6 +103,7 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
       search: searchValue.value,
       plant_id: filters.plant_id,
       plant_code: filters.plant_code,
+      sloc: filters.sloc,
       date_from: filters.dateFrom,
       date_to: filters.dateTo,
       commodity_status_id: 8, // QC disposition status
@@ -98,6 +111,9 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
   })
     .then((response) => {
       if (requestId !== inventoryRequest) return
+      if (!Array.isArray(response.data?.data) || !Number.isFinite(Number(response.data?.total))) {
+        throw new Error('Unexpected response while loading disposition items.')
+      }
       totalItems.value = response.data.total
       serverItems.value = response.data.data
       tableLoading.value = false
@@ -105,6 +121,10 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
     .catch((error) => {
       if (requestId !== inventoryRequest) return
       console.error(error)
+      tableError.value = error.response?.data?.message || error.message || 'Could not load disposition items.'
+      selectedItems.value = []
+      serverItems.value = []
+      totalItems.value = 0
       tableLoading.value = false
     })
 }
@@ -112,13 +132,22 @@ const loadItems = ({ page, itemsPerPage, sortBy }) => {
 const handlePlantChange = (plantId) => {
   const selectedPlant = plantsOptions.value.find(plant => plant.value === plantId)
   filters.plant_code = selectedPlant?.plant_code ?? null
+  storageLocations.value = selectedPlant?.storage_locations ?? []
+  filters.sloc = storageLocations.value[0]?.code ?? null
+  handleStorageLocationChange(filters.sloc)
+}
+
+const handleStorageLocationChange = (sloc) => {
+  storageLocation.value = storageLocations.value.find(location => location.code === sloc) ?? null
   selectedItems.value = []
+  selectionError.value = ''
   serverItems.value = []
   totalItems.value = 0
   loadItems({ page: page.value, itemsPerPage: itemsPerPage.value, sortBy: [] })
 }
 
 const handleSearch = () => {
+  searchValue.value = searchInput.value
   loadItems({
       page: page.value,
       itemsPerPage: itemsPerPage.value,
@@ -128,11 +157,23 @@ const handleSearch = () => {
 
 const handleSelectionChange = (val) => {
   selectedItems.value = val
+  selectionError.value = ''
 }
 
-const totalSelectedQuantity = computed(() =>
-  selectedItems.value.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
-)
+const selectedMaterialDocument = computed(() => {
+  const document = selectedItems.value[0]?.qc_disposition?.material_document
+  if (!document || !selectedItems.value.every(item =>
+    item.qc_disposition?.material_document === document
+  )) return null
+  return document
+})
+
+const totalSelectedQuantity = computed(() => {
+  if (selectedItems.value.some(item =>
+    item.entry_qty == null || item.entry_qty === '' || !Number.isFinite(Number(item.entry_qty))
+  )) return '--'
+  return selectedItems.value.reduce((sum, item) => sum + Number(item.entry_qty), 0)
+})
 
 const approvalForm = reactive({ remarks: null })
 const approvalLoading = ref(false)
@@ -151,9 +192,10 @@ const dialogAlert = ref({ show: false, type: 'info', message: '' })
 const chunkResults = ref([])
 
 const openApprovalDialog = () => {
+  selectionError.value = ''
   approvalForm.remarks = null
-  grGiSlipNumber.value = ''
-  refDocNumber.value = ''
+  grGiSlipNumber.value = selectedMaterialDocument.value ?? ''
+  refDocNumber.value = selectedMaterialDocument.value ?? ''
   postingDate.value = new Date().toISOString().split('T')[0]
   qualityInspectionStatus.value = null
   simulateCompleted.value = false
@@ -183,20 +225,21 @@ const handleApprove = async (method) => {
       ref_doc_number: refDocNumber.value,
       posting_date: postingDate.value,
       status: qualityInspectionStatus.value,
-      plant_code: storageLocation.value?.plant?.plant_code,
+      plant_code: filters.plant_code,
       storage_location_id: storageLocation.value?.id,
       from_qc_disposition: true,
       type: 'qc-disposition-approval',
       items: selectedItems.value.map(item => ({
         physical_id: item.physical_id,
         rfid_code: item.rfid_code,
-        rfid_type: item.type,
+        rfid_type: item.rfid_type,
         type_slug: item.type_slug,
         batch: item.batch,
-        material_code: item.material?.bu_material,
-        entry_qty: item.quantity,
-        designated_block_id: item.block_id,
-        layer_position: item.position_in_block,
+        material_code: item.material,
+        entry_qty: item.entry_qty,
+        entry_uom: item.entry_uom,
+        designated_block_id: item.designated_block_id,
+        layer_position: item.layer_position,
       })),
     }, { timeout: 300000 })
 
@@ -286,6 +329,7 @@ const handleApprove = async (method) => {
 </script>
 
 <template>
+  <Loader :show="plantsLoading" />
   <VCard variant="flat" border class="mb-5 position-relative bg-grey-75" 
       style="border-left: 4px solid rgb(var(--v-theme-warning)) !important;
       background-color: rgb(var(--v-table-header-color));">
@@ -321,7 +365,7 @@ const handleApprove = async (method) => {
   </VCard>
 
   <VRow class="align-center mb-3" dense>
-    <VCol cols="12" md="5">
+    <VCol cols="12" md="4">
       <VTextField
         v-model="searchInput"
         placeholder="Search..."
@@ -331,7 +375,7 @@ const handleApprove = async (method) => {
         density="compact"
       />
     </VCol>
-    <VCol cols="12" md="3" class="d-flex align-center">
+    <VCol cols="12" md="2" class="d-flex align-center">
       <v-select
         label="Filter by Plant"
         density="compact"
@@ -339,6 +383,18 @@ const handleApprove = async (method) => {
         :items="plantsOptions"
         v-model="filters.plant_id"
         @update:model-value="handlePlantChange"
+      />
+    </VCol>
+    <VCol cols="12" md="2">
+      <v-select
+        v-model="filters.sloc"
+        label="Storage Location"
+        density="compact"
+        hide-details
+        :items="storageLocations"
+        item-title="name"
+        item-value="code"
+        @update:model-value="handleStorageLocationChange"
       />
     </VCol>
     <VCol cols="12" md="2">
@@ -459,6 +515,8 @@ const handleApprove = async (method) => {
           variant="outlined"
           class="mb-3"
           hide-details="auto"
+          bg-color="grey-50"
+          readonly
         />
         <VTextField
           v-model="refDocNumber"
@@ -468,6 +526,8 @@ const handleApprove = async (method) => {
           variant="outlined"
           class="mb-3"
           hide-details="auto"
+          bg-color="grey-50"
+          readonly
         />
         <VTextField
           v-model="postingDate"
@@ -539,11 +599,11 @@ const handleApprove = async (method) => {
               v-for="item in selectedItems"
               :key="item.id"
             >
-              <td>{{ item.physical_id }}</td>
-              <td>{{ item.batch }}</td>
-              <td class="text-center">{{ item.quantity }}</td>
-              <td>{{ item.block?.lot?.label && item.block?.label ? `${item.block.lot.label} - ${item.block.label}` : '--' }}</td>
-              <td class="text-center">{{ item.position_in_block ?? '--' }}</td>
+              <td>{{ item.physical_id ?? '--' }}</td>
+              <td>{{ item.batch ?? '--' }}</td>
+              <td class="text-center">{{ item.entry_qty ?? '--' }} {{ item.entry_uom ?? '' }}</td>
+              <td>{{ item.designated_block?.lot?.label && item.designated_block?.label ? `${item.designated_block.lot.label} - ${item.designated_block.label}` : '--' }}</td>
+              <td class="text-center">{{ item.layer_position ?? '--' }}</td>
             </tr>
           </tbody>
         </v-table>
@@ -580,6 +640,12 @@ const handleApprove = async (method) => {
   </v-dialog>
 
   <VCard>
+    <v-alert v-if="tableError" type="error" variant="tonal" class="ma-4">
+      {{ tableError }}
+    </v-alert>
+    <v-alert v-if="selectionError" type="error" variant="tonal" class="ma-4">
+      {{ selectionError }}
+    </v-alert>
     <VDataTableServer
       v-model:items-per-page="itemsPerPage"
       :model-value="selectedItems"
@@ -595,12 +661,26 @@ const handleApprove = async (method) => {
       @update:model-value="handleSelectionChange"
       class="text-no-wrap"
     >
+
       <template #item.material_id="{ item }">
-        {{ item.material?.description }}
+          <span class="font-weight-bold">{{ item.material?.bu_material }}</span><br />
+          <span v-if="item.material" class="text-subtitle-1">{{ item.material?.description }}</span>
       </template>
 
       <template #item.mfg_date="{ item }">
         {{ item.mfg_date ? Moment(item.mfg_date).format('MMMM D, YYYY') : '' }}
+      </template>
+
+      <template #item.material_document="{ item }">
+        {{ item.qc_disposition?.material_document }}
+      </template>
+
+      <template #item.physical_id="{ item }">
+        {{ item.physical_id }}
+      </template>
+
+       <template #item.quantity="{ item }">
+        {{ item.entry_qty }} {{ item.entry_uom }}
       </template>
 
       <template #item.commodity_status="{ item }">
@@ -610,11 +690,11 @@ const handleApprove = async (method) => {
       </template>
 
       <template #item.bin_location="{ item }">
-        {{ item.block?.label && item.block?.lot?.label ? `${item.block.lot.label} - ${item.block.label}` : '' }}
+        {{ item.designated_block?.label && item.designated_block?.lot?.label ? `${item.designated_block.lot.label} - ${item.designated_block.label}` : '' }}
       </template>
 
       <template #item.layer="{ item }">
-        {{ item.position_in_block }}
+        {{ item.layer_position }}
       </template>
     </VDataTableServer>
   </VCard>

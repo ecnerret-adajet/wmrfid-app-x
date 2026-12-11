@@ -1,10 +1,10 @@
 <script setup>
 import ApiService from '@/services/ApiService'
 import JwtService from '@/services/JwtService'
-import QcDispoRequests from './QcDispoRequests.vue'
 import axios from 'axios'
 import Moment from 'moment'
 import { computed, onMounted, reactive, ref } from 'vue'
+import QcDispoRequests from './QcDispoRequests.vue'
 
 const activeTab = ref('pallet-list')
 const pageLoading = ref(false)
@@ -211,6 +211,7 @@ const handleCreateDispo = async (method) => {
         entry_qty: item.quantity,
         designated_block_id: item.block_id,
         layer_position: item.position_in_block,
+        inventory_id: item.id
       })),
     }, { timeout: 300000 })
 

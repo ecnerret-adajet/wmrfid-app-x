@@ -184,10 +184,21 @@ const isRequestCancellable = request =>
     && !isDispositionCancelled(request)
     && !hasActiveReceiptFor(request))
 
+const cancellationDateLimit = postingDate => {
+  const date = typeof postingDate === 'string' ? postingDate.slice(0, 10) : ''
+  if (!Moment(date, 'YYYY-MM-DD', true).isValid()) return null
+  const today = Moment().format('YYYY-MM-DD')
+  return date < today ? date : today
+}
+
+const dispositionCancellationLimit = computed(() =>
+  cancellationDateLimit(cancelDispositionTarget.value?.latest_goods_movement_log313?.posting_date)
+)
+
 const openCancelDispositionDialog = request => {
   cancelDispositionTarget.value = request
-  cancelDispositionDate.value = Moment().format('YYYY-MM-DD')
-  cancelDispositionErrors.value = []
+  cancelDispositionDate.value = dispositionCancellationLimit.value
+  cancelDispositionErrors.value = dispositionCancellationLimit.value ? [] : ['The latest 313 posting date is unavailable or invalid. Refresh the table and try again.']
   cancelDispositionDialog.value = true
 }
 
@@ -209,8 +220,17 @@ const confirmCancelDisposition = async () => {
     cancelDispositionErrors.value = ['The latest 313 goods movement has already been cancelled.']
     return
   }
+  if (!dispositionCancellationLimit.value) {
+    cancelDispositionErrors.value = ['The latest 313 posting date is unavailable or invalid. Refresh the table and try again.']
+    return
+  }
+  if (!Moment(cancelDispositionDate.value, 'YYYY-MM-DD', true).isValid() || cancelDispositionDate.value < dispositionCancellationLimit.value) {
+    cancelDispositionErrors.value = ['Select a valid cancellation date no earlier than the 313 posting date or today.']
+    return
+  }
   cancelDispositionSubmitting.value = true
   cancelDispositionErrors.value = []
+ 
   try {
     const { data } = await ApiService.post('quality-control/cancel-313', {
       // pass the movement log 313 as target id
@@ -392,13 +412,14 @@ const cancelDate = ref(null)
 const cancelSubmitting = ref(false)
 const cancelErrors = ref([])
 const cancelOutcomeUnknown = ref(false)
+const receivingCancellationLimit = computed(() =>
+  cancellationDateLimit(cancelTarget.value?.latest_goods_movement_log315?.posting_date)
+)
 
 const openCancelDialog = (item) => {
   cancelTarget.value = item
-  const postingDate = item.stock_transfer315?.posting_date ?? item.posting_date
-  const parsedDate = Moment(postingDate)
-  cancelDate.value = postingDate && parsedDate.isValid() ? parsedDate.format('YYYY-MM-DD') : Moment().format('YYYY-MM-DD')
-  cancelErrors.value = []
+  cancelDate.value = receivingCancellationLimit.value
+  cancelErrors.value = receivingCancellationLimit.value ? [] : ['The latest 315 posting date is unavailable or invalid. Refresh the table and try again.']
   cancelOutcomeUnknown.value = false
   cancelDialog.value = true
 }
@@ -423,13 +444,20 @@ const confirmCancelReceiving = async () => {
     cancelErrors.value = ['The matching 315 stock transfer could not be found. Refresh the table and try again.']
     return
   }
-  if (!Moment(cancelDate.value, 'YYYY-MM-DD', true).isValid() || cancelDate.value > Moment().format('YYYY-MM-DD')) {
-    cancelErrors.value = ['Please select a valid posting date (not later than today).']
+  if (!receivingCancellationLimit.value) {
+    cancelErrors.value = ['The latest 315 posting date is unavailable or invalid. Refresh the table and try again.']
+    return
+  }
+  console.log(cancelDate.value, receivingCancellationLimit.value)
+  if (!Moment(cancelDate.value, 'YYYY-MM-DD', true).isValid() || cancelDate.value < receivingCancellationLimit.value) {
+    console.log('Invalid cancellation date:', cancelDate.value)
+    cancelErrors.value = ['Select a valid cancellation date no earlier than the 315 posting date or today.']
     return
   }
 
   cancelSubmitting.value = true
   cancelErrors.value = []
+
   try {
     const { data } = await ApiService.post('stock-transfer-receiving-cancel-315', {
       stock_transfer_id: transfer.id,
@@ -572,8 +600,37 @@ const confirmCancelReceiving = async () => {
             variant="tonal"
         ></v-alert>
       </v-card-title>
+
       <v-divider />
       <v-card-text class="pa-4">
+        <VRow dense class="mb-3">
+          <VCol cols="12" :sm="canCancelDisposition ? 6 : 12">
+            <VCard variant="outlined" rounded="lg" height="100%">
+              <VCardText class="d-flex align-center ga-3 pa-3">
+                <VAvatar color="primary" variant="tonal" rounded="lg" size="40">
+                  <VIcon icon="ri-file-text-line" />
+                </VAvatar>
+                <div class="text-break">
+                  <div class="text-caption text-medium-emphasis">313 Material Document</div>
+                  <div class="text-body-1 font-weight-bold">{{ selectedRequest?.latest_goods_movement_log313?.material_document ?? 'N/A' }}</div>
+                </div>
+              </VCardText>
+            </VCard>
+          </VCol>
+          <VCol v-if="canCancelDisposition" cols="12" sm="6">
+            <VCard variant="outlined" rounded="lg" height="100%">
+              <VCardText class="d-flex align-center ga-3 pa-3">
+                <VAvatar color="primary" variant="tonal" rounded="lg" size="40">
+                  <VIcon icon="ri-file-text-line" />
+                </VAvatar>
+                <div class="text-break">
+                  <div class="text-caption text-medium-emphasis">913 Material Document</div>
+                  <div class="text-body-1 font-weight-bold">{{ selectedRequest?.goods_movement913?.material_document ?? 'N/A' }}</div>
+                </div>
+              </VCardText>
+            </VCard>
+          </VCol>
+        </VRow>
         <v-alert v-if="selectedDispositionCancelled" type="warning" variant="tonal" class="mb-4">
           The latest 313 goods movement was cancelled. Receiving actions are unavailable.
         </v-alert>
@@ -774,8 +831,8 @@ const confirmCancelReceiving = async () => {
         <VTextField
           v-model="cancelDispositionDate"
           type="date"
-          label="Cancel Date (optional)"
-          :max="Moment().format('YYYY-MM-DD')"
+          label="Cancel Date"
+          :max="dispositionCancellationLimit"
           density="compact"
           hide-details
         />
@@ -808,7 +865,7 @@ const confirmCancelReceiving = async () => {
           v-model="cancelDate"
           type="date"
           label="Cancel Posting Date"
-          :max="Moment().format('YYYY-MM-DD')"
+          :max="receivingCancellationLimit"
           :disabled="cancelSubmitting || cancelOutcomeUnknown"
           density="compact"
           hide-details
@@ -933,8 +990,8 @@ const confirmCancelReceiving = async () => {
                         </span>
                     </div>
                 </template>
-                <v-chip v-else-if="item.latest_goods_movement_log313?.material_document" size="small" color="primary" variant="tonal">
-                  Submitted
+                <v-chip v-else-if="item.latest_goods_movement_log313?.material_document" size="small" :color="hasActiveReceiptFor(item) ? 'success' : 'warning'" variant="tonal">
+                  {{ hasActiveReceiptFor(item) ? 'Received by QC' : 'For QC Receiving' }}
                 </v-chip>
                 <span v-else class="text-medium-emphasis">--</span>
               </div>
@@ -969,7 +1026,7 @@ const confirmCancelReceiving = async () => {
                         variant="tonal"
                         prepend-icon="ri-time-line"
                     >
-                        For Receiving
+                        For QC Receiving
                     </v-chip>
 
                 <v-tooltip
