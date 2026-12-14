@@ -110,7 +110,7 @@ const scaleTabs = [
     { title: 'Floorscale', value: 'floorscale', icon: 'ri-scales-2-line' },
 ];
 const assignedPallets = computed(() =>
-    selectedTruckscaleItem.value?.sto_transactions?.flatMap(transaction => transaction.items || []) || []
+    selectedTruckscaleItem.value?.sto_transactions?.flatMap(transaction => transaction.active_items || []) || []
 );
 
 const headers = [
@@ -383,7 +383,7 @@ const getReservedPallets = (item) => {
     const truckscaleNo = item?.truckscale_no;
     if (truckscaleNo == null || truckscaleNo === '') return [];
     return item?.sto_transactions?.flatMap(transaction =>
-        (transaction.items || []).filter(pallet =>
+        (transaction.active_items || []).filter(pallet =>
             pallet.truckscale_no != null && String(pallet.truckscale_no) === String(truckscaleNo)
         ).map(pallet => ({
             ...pallet,
@@ -396,7 +396,7 @@ const getFloorscaleReservedPallets = (item) => {
    const referenceNo = item?.reference_no;
     if (referenceNo == null || referenceNo === '') return [];
     return item?.sto_transactions?.flatMap(transaction =>
-        (transaction.items || []).filter(pallet =>
+        (transaction.active_items || []).filter(pallet =>
             pallet.floor_scale_request_reference != null && String(pallet.floor_scale_request_reference) === String(referenceNo)
         ).map(pallet => ({
             ...pallet,
@@ -527,8 +527,8 @@ const handleAction = async (sto, action, mode = 'truckscale') => {
         }
 
         const hasPickedPallets = mode === 'floorscale'
-            ? sto.sto_transactions?.some(transaction => transaction.items?.length > 0)
-            : sto.sto_transactions?.[0]?.items?.length > 0;
+            ? sto.sto_transactions?.some(transaction => transaction.active_items?.length > 0)
+            : sto.sto_transactions?.[0]?.active_items?.length > 0;
         if (!hasPickedPallets) {
             Swal.fire({
                 icon: 'error',
@@ -733,7 +733,7 @@ const refreshReservedPallets = async () => {
             if (!Array.isArray(response.data?.data)) throw new Error('Unexpected response while refreshing reserved pallets.');
             const updated = response.data.data.find(item => String(item.reference_no) === String(row.reference_no));
             if (!updated) throw new Error('This floorscale request is no longer on the current page. Close the dialog and reopen it.');
-            if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.items))) {
+            if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.active_items))) {
                 throw new Error('Reserved pallet details were not returned. Close the dialog and try again.');
             }
             if (requestId !== reservedPalletsRequest) return;
@@ -761,7 +761,7 @@ const refreshReservedPallets = async () => {
         if (String(updated.truckscale_no) !== String(row.truckscale_no)) {
             throw new Error('The selected truckscale has changed. Close the dialog and reopen it.');
         }
-        if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.items))) {
+        if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.active_items))) {
             throw new Error('Reserved pallet details were not returned. Close the dialog and try again.');
         }
         if (requestId !== reservedPalletsRequest) return;
@@ -952,13 +952,13 @@ defineExpose({
 
 
         <template #item.is_final="{ item }">
-            <i v-if="item.truckscale?.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
+            <i v-if="item.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
                                     class="ri-checkbox-circle-line"></i>
             <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
         </template>
 
         <template #item.batch_picked="{ item }">
-            <i v-if="item.sto_transactions?.[0]?.items?.length > 0" style="font-size: 30px; background-color: green;"
+            <i v-if="item.sto_transactions?.[0]?.active_items?.length > 0" style="font-size: 30px; background-color: green;"
                                     class="ri-checkbox-circle-line"></i>
             <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
         </template>
@@ -1077,13 +1077,13 @@ defineExpose({
                         <v-chip size="small" color="primary" variant="tonal">{{ item.status || '-' }}</v-chip>
                     </template>
                     <template #item.batch_picked="{ item }">
-                        <i v-if="item.sto_transactions?.[0]?.items?.length > 0" style="font-size: 30px; background-color: green;"
+                        <i v-if="item.sto_transactions?.[0]?.active_items?.length > 0" style="font-size: 30px; background-color: green;"
                                                 class="ri-checkbox-circle-line"></i>
                         <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
                     </template>
 
                     <template #item.is_final="{ item }">
-                        <i v-if="item.truckscale?.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
+                        <i v-if="item.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
                                                 class="ri-checkbox-circle-line"></i>
                         <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
                     </template>

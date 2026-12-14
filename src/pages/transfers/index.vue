@@ -20,8 +20,8 @@ const defaultFilters = () => ({
     dateFrom: todayStr,
     dateTo: todayStr,
     pallet_assignment: 1,
-    batch_pick: authStore.user?.is_warehouse === true ? 2 : 1,
-    final_weight: 1,
+    batch_pick: authStore.user?.is_warehouse === true ? 1 : 0,
+    final_weight: 0,
 });
 
 const filters = ref(defaultFilters());
@@ -364,8 +364,8 @@ const onPaginationChanged = ({ page, itemsPerPage, sortBy, search, totalItems: i
             <v-select label="Batch Pick"
                 density="compact" :items="[
                     { title: 'All', value: null },
-                    { title: 'No Batch Picked', value: 1 },
-                    { title: 'Batch Picked', value: 2 }
+                    { title: 'No Batch Picked', value: 0 },
+                    { title: 'Batch Picked', value: 1 }
                 ]" v-model="filters.batch_pick">
             </v-select>
         </VCol>
@@ -373,8 +373,8 @@ const onPaginationChanged = ({ page, itemsPerPage, sortBy, search, totalItems: i
             <v-select label="Final Weight"
                 density="compact" :items="[
                     { title: 'All', value: null },
-                    { title: 'No Final Weight', value: 1 },
-                    { title: 'Final Weight', value: 2 }
+                    { title: 'No Final Weight', value: 0 },
+                    { title: 'Final Weight', value: 1 }
                 ]" v-model="filters.final_weight">
             </v-select>
         </VCol>
