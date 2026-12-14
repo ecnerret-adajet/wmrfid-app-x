@@ -530,14 +530,14 @@ const handleAction = async (sto, action, mode = 'truckscale') => {
             ? sto.sto_transactions?.some(transaction => transaction.active_items?.length > 0)
             : sto.sto_transactions?.[0]?.active_items?.length > 0;
         if (!hasPickedPallets) {
-            Swal.fire({
-                icon: 'error',
-                title: 'No Batch Picked Yet',
-                text: 'Please contact supply chain.',
-                confirmButtonColor: '#00833c',
-                confirmButtonText: '<span style="color: #ffffff;">OK</span>',
-            });
-            return;
+            // Swal.fire({
+            //     icon: 'error',
+            //     title: 'No Batch Picked Yet',
+            //     text: 'Please contact supply chain.',
+            //     confirmButtonColor: '#00833c',
+            //     confirmButtonText: '<span style="color: #ffffff;">OK</span>',
+            // });
+            // return;
         }
 
         palletAssignmentTruckscale.value = sto;
