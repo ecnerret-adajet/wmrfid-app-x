@@ -173,7 +173,8 @@ const submitFloorscaleRequest = async () => {
         });
         floorscaleRequestDialog.value = false;
         toast.value = { message: 'Floorscale request created successfully.', color: 'success', show: true };
-        datatableRef.value?.loadFloorscaleItems();
+        filters.value.batch_pick = null;
+        await datatableRef.value?.clearBatchPickFilter();
     } catch (error) {
         console.error('Failed to create floorscale request:', error);
         floorscaleRequestError.value = error.response?.data?.message || 'Could not create the floorscale request. Please try again.';
@@ -305,7 +306,7 @@ const onPaginationChanged = ({ page, itemsPerPage, sortBy, search, totalItems: i
             <VTextField
                 v-model="searchInput"
                 persistent-placeholder
-                placeholder="Search PO Number"
+                :placeholder="authStore.user?.is_warehouse === true ? 'Search STO number, truckscale no., floorscale ref' : 'Search STO number'"
                 append-inner-icon="ri-search-line"
                 single-line
                 hide-details

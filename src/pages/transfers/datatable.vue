@@ -401,15 +401,6 @@ const handleBatchPickSave = async ({ transport, batches, is_alc_managed }) => {
     const poItem = stoData.value?.po_item;
     saveLoading.value = true;
     try {
-        // 2. Build the dynamic endpoint URL and send the POST request
-        // const response = await ApiService.post(`transfer-orders/sto-batch-pick/${poNumber}/${poItem}/save`, {
-        //     transport: transport,
-        //     batches: batches,
-        //     is_alc_managed: is_alc_managed,
-        //     material_code: stoData.value?.material_code,
-        //     plant: stoData.value?.supplying_order_plant?.plant_code
-        // });
-
         // 3. Handle successful processing
         batchPickModalOpen.value = false;
 
@@ -539,7 +530,7 @@ const canUnreservePallet = computed(() =>
 const reservedPalletItems = computed(() =>
     stoBatchPickingStore.selectedPoItem?.sto_transactions?.[0]?.items || []
 );
-const isPalletLocked = (item) => Boolean(item.truckscale_no && item.is_loaded);
+const isPalletLocked = (item) => Boolean((item.truckscale_no || item.floor_scale_request_reference) && item.is_loaded);
 const selectableReservedItems = computed(() =>
     reservedPalletItems.value.filter(item => !isPalletLocked(item))
 );
@@ -1290,12 +1281,14 @@ defineExpose({
                                 <span>& UOM</span>
                             </th>
                             <th class="text-center">
-                                <span>Truckscale</span><br/>
+                                <span>Scale</span><br/>
                                 <span>No.</span>
                             </th>
+                            <th class="text-center">Type</th>
                             <th class="text-center">Bin Location</th>
                             <th class="text-center">Layer</th>
                             <th class="text-center">Loaded</th>
+                            <th>Cancellation</th>
                             <th>
                                 <span>Transfer</span><br/>
                                 <span>Request #</span>
@@ -1317,12 +1310,12 @@ defineExpose({
                             <td class="text-center">{{ item.quantity }} {{ item.uom }}</td>
                             <td class="text-center">
                                 <v-chip
-                                    v-if="item.truckscale_no"
+                                    v-if="item.truckscale_no || item.floor_scale_request_reference"
                                     color="primary"
                                     label
                                     small
                                 >
-                                    {{ item.truckscale_no }}
+                                    {{ item.truckscale_no || item.floor_scale_request_reference }}
                                 </v-chip>
                                 <v-chip
                                     v-else
@@ -1333,12 +1326,24 @@ defineExpose({
                                     {{ 'NOT ASSIGNED' }}
                                 </v-chip>
                             </td>
+                            <td class="text-center">
+                                {{ item.truckscale_no ? 'Truckscale' : item.floor_scale_request_reference ? 'Floorscale' : '-' }}
+                            </td>
                             <td class="text-center">{{ item.bin_location || '-' }}</td>
                             <td class="text-center">{{ item.layer_position || '-' }}</td>
                             <td class="text-center">
                                 <i v-if="item.is_loaded" style="font-size: 30px; background-color: green;"
                                     class="ri-checkbox-circle-line"></i>
                                 <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
+                            </td>
+                            <td>
+                                <div v-if="item.cancel_material_document" class="d-flex flex-column align-start py-2 ga-1">
+                                    <v-chip color="error" variant="tonal" size="small" prepend-icon="ri-close-circle-line">
+                                        Cancelled
+                                    </v-chip>
+                                    <span class="text-caption text-medium-emphasis">{{ item.cancel_material_document }}</span>
+                                </div>
+                                <span v-else class="text-medium-emphasis">Not cancelled</span>
                             </td>
                             <td>{{ item.transfer_request?.transfer_request_id || '-' }}</td>
                             <td>{{ item.transfer_request?.transfer_order?.transfer_order_id || '-' }}</td>

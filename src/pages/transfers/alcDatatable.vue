@@ -70,6 +70,12 @@ const selectedLineItem = computed(() =>
     lineItems.value.find(item => item.po_item === selectedLineItemId.value) || null
 );
 const isFinalizedScale = item => item?.truckscale?.final_indicator === 'X';
+const isPalletAssignmentBlocked = (item, mode) => mode === 'floorscale'
+    ? item?.sto_transactions_items?.[0]?.stock_transfer?.active_stock_transfer_items?.length > 0
+    : isFinalizedScale(item);
+const palletAssignmentBlockedMessage = mode => mode === 'floorscale'
+    ? 'Pallets cannot be assigned to the floorscale request. Please contact IT for assistance'
+    : 'Pallets cannot be assigned to a finalized scale request.';
 const formatLineItemQuantity = (value) => {
     if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return 'Unavailable';
     return Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -104,13 +110,13 @@ const isSavingTruckscale = ref(false);
 const truckscales = ref([]);
 const truckscalesLoading = ref(false);
 const truckscalesError = ref('');
-const activeScaleTab = ref('truckscale');
+const activeScaleTab = ref('floorscale');
 const scaleTabs = [
     { title: 'Truckscale', value: 'truckscale', icon: 'ri-scales-3-line' },
     { title: 'Floorscale', value: 'floorscale', icon: 'ri-scales-2-line' },
 ];
 const assignedPallets = computed(() =>
-    selectedTruckscaleItem.value?.sto_transactions?.flatMap(transaction => transaction.active_items || []) || []
+    selectedTruckscaleItem.value?.sto_transactions?.flatMap(transaction => transaction.items || []) || []
 );
 
 const headers = [
@@ -338,11 +344,13 @@ const applyFilters = (data) => {
         sortBy: [{ key: 'created_at', order: 'desc' }],
         search: props.search
     });
-    loadFloorscaleItems({
+    return loadFloorscaleItems({
         page: 1,
         itemsPerPage: floorscaleItemsPerPage.value,
     });
 }
+
+const clearBatchPickFilter = () => applyFilters({ ...filters.value, batch_pick: null });
 
 const viewReservedPallets = ref(false);
 const palletModalOpen = ref(false);
@@ -383,7 +391,7 @@ const getReservedPallets = (item) => {
     const truckscaleNo = item?.truckscale_no;
     if (truckscaleNo == null || truckscaleNo === '') return [];
     return item?.sto_transactions?.flatMap(transaction =>
-        (transaction.active_items || []).filter(pallet =>
+        (transaction.items || []).filter(pallet =>
             pallet.truckscale_no != null && String(pallet.truckscale_no) === String(truckscaleNo)
         ).map(pallet => ({
             ...pallet,
@@ -396,7 +404,7 @@ const getFloorscaleReservedPallets = (item) => {
    const referenceNo = item?.reference_no;
     if (referenceNo == null || referenceNo === '') return [];
     return item?.sto_transactions?.flatMap(transaction =>
-        (transaction.active_items || []).filter(pallet =>
+        (transaction.items || []).filter(pallet =>
             pallet.floor_scale_request_reference != null && String(pallet.floor_scale_request_reference) === String(referenceNo)
         ).map(pallet => ({
             ...pallet,
@@ -517,27 +525,27 @@ const handleAction = async (sto, action, mode = 'truckscale') => {
             return;
         }
 
-        if (isFinalizedScale(sto)) {
+        if (isPalletAssignmentBlocked(sto, mode)) {
             Swal.fire({
                 icon: 'error',
                 title: 'Pallet Assignment Failed',
-                text: 'Pallets cannot be assigned to a finalized scale request.',
+                text: palletAssignmentBlockedMessage(mode),
             });
             return;
         }
 
         const hasPickedPallets = mode === 'floorscale'
-            ? sto.sto_transactions?.some(transaction => transaction.active_items?.length > 0)
-            : sto.sto_transactions?.[0]?.active_items?.length > 0;
+            ? sto.sto_transactions?.some(transaction => transaction.items?.length > 0)
+            : sto.sto_transactions?.[0]?.items?.length > 0;
         if (!hasPickedPallets) {
-            // Swal.fire({
-            //     icon: 'error',
-            //     title: 'No Batch Picked Yet',
-            //     text: 'Please contact supply chain.',
-            //     confirmButtonColor: '#00833c',
-            //     confirmButtonText: '<span style="color: #ffffff;">OK</span>',
-            // });
-            // return;
+            Swal.fire({
+                icon: 'error',
+                title: 'No Batch Picked Yet',
+                text: 'Please contact supply chain.',
+                confirmButtonColor: '#00833c',
+                confirmButtonText: '<span style="color: #ffffff;">OK</span>',
+            });
+            return;
         }
 
         palletAssignmentTruckscale.value = sto;
@@ -598,11 +606,11 @@ const savePalletAssignmentToTruckscale = async () => {
     if (isSavingPalletAssignment.value) return;
 
     const assignmentTarget = palletAssignmentTruckscale.value;
-    if (isFinalizedScale(assignmentTarget)) {
+    if (isPalletAssignmentBlocked(assignmentTarget, palletAssignmentMode.value)) {
         Swal.fire({
             icon: 'error',
             title: 'Pallet Assignment Failed',
-            text: 'Pallets cannot be assigned to a finalized scale request.',
+            text: palletAssignmentBlockedMessage(palletAssignmentMode.value),
         });
         return;
     }
@@ -733,7 +741,7 @@ const refreshReservedPallets = async () => {
             if (!Array.isArray(response.data?.data)) throw new Error('Unexpected response while refreshing reserved pallets.');
             const updated = response.data.data.find(item => String(item.reference_no) === String(row.reference_no));
             if (!updated) throw new Error('This floorscale request is no longer on the current page. Close the dialog and reopen it.');
-            if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.active_items))) {
+            if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.items))) {
                 throw new Error('Reserved pallet details were not returned. Close the dialog and try again.');
             }
             if (requestId !== reservedPalletsRequest) return;
@@ -761,7 +769,7 @@ const refreshReservedPallets = async () => {
         if (String(updated.truckscale_no) !== String(row.truckscale_no)) {
             throw new Error('The selected truckscale has changed. Close the dialog and reopen it.');
         }
-        if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.active_items))) {
+        if (!Array.isArray(updated.sto_transactions) || !updated.sto_transactions.every(transaction => Array.isArray(transaction.items))) {
             throw new Error('Reserved pallet details were not returned. Close the dialog and try again.');
         }
         if (requestId !== reservedPalletsRequest) return;
@@ -901,7 +909,7 @@ function removeLeadingZeros(value) {
 defineExpose({
     loadItems,
     applyFilters,
-    loadFloorscaleItems
+    clearBatchPickFilter
 })
 </script>
 
@@ -915,132 +923,132 @@ defineExpose({
         <v-window-item v-for="scaleTab in scaleTabs" :key="scaleTab.value" :value="scaleTab.value">
             <VDataTableServer v-if="scaleTab.value === 'truckscale'" v-model:items-per-page="itemsPerPage" :items-per-page-options="[25, 50, 100]" fixed-header :headers="headers" :items="serverItems"
                 :items-length="totalItems" :loading="loading" item-value="id" :search="search" @update:options="loadItems">
-        <template class="font-weight-black" v-slot:header.remaining_qty="{ header }">
-            <span>REMAINING</span><br />
-            <span>QTY</span>
-        </template>
+                <template class="font-weight-black" v-slot:header.remaining_qty="{ header }">
+                    <span>REMAINING</span><br />
+                    <span>QTY</span>
+                </template>
 
-        <template class="font-weight-black" v-slot:header.gr_remaining_qty="{ header }">
-            <span>REMAINING</span><br />
-            <span>GR QTY</span>
-        </template>
+                <template class="font-weight-black" v-slot:header.gr_remaining_qty="{ header }">
+                    <span>REMAINING</span><br />
+                    <span>GR QTY</span>
+                </template>
 
-        <template #item.po_item="{ item }">
-            <span class="font-weight-bold mb-1">{{ item.sto_transaction_items?.[0]?.sto_transaction?.po_item }}</span>
-        </template>
+                <template #item.po_item="{ item }">
+                    <span class="font-weight-bold mb-1">{{ item.sto_transaction_items?.[0]?.sto_transaction?.po_item }}</span>
+                </template>
 
-        <template class="font-weight-black" v-slot:header.pallet_assignment="{ header }">
-            <span>PALLET</span><br />
-            <span>ASSIGNMENT</span>
-        </template>
+                <template class="font-weight-black" v-slot:header.pallet_assignment="{ header }">
+                    <span>PALLET</span><br />
+                    <span>ASSIGNMENT</span>
+                </template>
 
-        <template #item.transport_number="{ item }">
-            <span class="font-weight-bold mb-1">{{ item.transport?.transport_number }}</span>
-        </template>
+                <template #item.transport_number="{ item }">
+                    <span class="font-weight-bold mb-1">{{ item.transport?.transport_number }}</span>
+                </template>
 
-        <template #item.pallet_assignment="{ item }">
-            <div class="d-flex flex-column py-2 g-1">
-                <v-chip color="info" label small>
-                    Reserved: <span class="font-weight-bold ml-1">{{ getReservedPallets(item).length }}</span>
-                </v-chip>
-                
-                <v-chip color="primary" class="mt-1" label small>
-                    &nbsp;&nbsp;&nbsp;Loaded: <span class="font-weight-bold ml-1">{{ getReservedPallets(item).filter(pallet => pallet.is_loaded).length }}</span>
-                </v-chip>
-            </div>
-        </template>
-
-
-        <template #item.is_final="{ item }">
-            <i v-if="item.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
-                                    class="ri-checkbox-circle-line"></i>
-            <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
-        </template>
-
-        <template #item.batch_picked="{ item }">
-            <i v-if="item.sto_transactions?.[0]?.active_items?.length > 0" style="font-size: 30px; background-color: green;"
-                                    class="ri-checkbox-circle-line"></i>
-            <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
-        </template>
-
-        <template #item.from_plant_sloc="{ item }">
-            <div class="d-flex flex-column mt-1">
-                <span class="font-weight-bold text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.supplying_plant }}</span>
-            </div>
-            <div class="d-flex flex-column py-1">
-                <span class="font-weight text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.issuing_sloc }}</span>
-            </div>
-        </template>
-
-        <template #item.to_plant_sloc="{ item }">
-            <div class="d-flex flex-column mt-1">
-                <span class="font-weight-bold text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.receiving_plant }}</span>
-            </div>
-            <div class="d-flex flex-column py-1">
-                <span class="font-weight text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.receiving_sloc }}</span>
-            </div>
-        </template>
-
-        <template v-slot:[`item.tare_weight`]="{ item }">
-            <span>
-                {{ Number(item.tare_weight ?? 0).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                }) }} KG
-            </span>
-        </template>
-
-        <template v-slot:[`item.net_weight`]="{ item }">
-            <v-chip v-if="item.outgoing_net_weight === null || item.outgoing_net_weight === undefined || item.outgoing_net_weight === 0" color="warning" small>
-                PENDING
-            </v-chip>
-            <span v-else>
-                {{ Number(item.outgoing_net_weight).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                }) }} KG
-            </span>
-        </template>
+                <template #item.pallet_assignment="{ item }">
+                    <div class="d-flex flex-column py-2 g-1">
+                        <v-chip color="info" label small>
+                            Reserved: <span class="font-weight-bold ml-1">{{ getReservedPallets(item).length }}</span>
+                        </v-chip>
+                        
+                        <v-chip color="primary" class="mt-1" label small>
+                            &nbsp;&nbsp;&nbsp;Loaded: <span class="font-weight-bold ml-1">{{ getReservedPallets(item).filter(pallet => pallet.is_loaded && !pallet.cancel_material_document).length }}</span>
+                        </v-chip>
+                    </div>
+                </template>
 
 
-        <template v-slot:[`item.gr_remaining_qty`]="{ item }">
-            <span>
-                {{ Number(item.gr_current_quantity ?? 0).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                }) }}
-            </span>
-        </template>
+                <template #item.is_final="{ item }">
+                    <i v-if="item.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
+                                            class="ri-checkbox-circle-line"></i>
+                    <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
+                </template>
 
-        <template #item.uom="{ item }">
-            {{ item.commercial_uom?.commercial_uom }}
-        </template>
+                <template #item.batch_picked="{ item }">
+                    <i v-if="item.sto_transactions?.length > 0" style="font-size: 30px; background-color: green;"
+                                            class="ri-checkbox-circle-line"></i>
+                    <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
+                </template>
 
-        <template #item.created_at="{ item }">
-            {{ item.created_at ? moment(item.created_at).format('M/D/YY h:mm A') : '' }}
-        </template>
+                <template #item.from_plant_sloc="{ item }">
+                    <div class="d-flex flex-column mt-1">
+                        <span class="font-weight-bold text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.supplying_plant }}</span>
+                    </div>
+                    <div class="d-flex flex-column py-1">
+                        <span class="font-weight text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.issuing_sloc }}</span>
+                    </div>
+                </template>
 
-        <!-- Actions -->
-        <template #item.action="{ item }">
-            <div class="d-flex justify-center gap-1">
-                <v-menu location="end">
-                    <template v-slot:activator="{ props }">
-                        <v-btn icon="ri-more-2-line" variant="text" v-bind="props" color="grey"></v-btn>
-                    </template>
-                    <v-list>
-                        <v-list-item :disabled="isFinalizedScale(item)" prepend-icon="ri-add-box-line" @click="handleAction(item, 'assign_pallets')">Assign Pallets</v-list-item>
-                        <v-list-item prepend-icon="ri-stack-line"  @click="handleAction(item, 'view_reserved_pallets')">View Reserved Pallets</v-list-item>
-                        <v-list-item
-                            v-if="item.batch_pick_status === 'Batch Picked' && (authUserCan('can.sto.assign.truckscale') || authStore.user?.is_super_admin)"
-                            prepend-icon="ri-scales-3-line"
-                            @click="handleAction(item, 'assign_truckscale')"
-                        >
-                            Assign Truckscale
-                        </v-list-item>
-                    </v-list>
-                </v-menu>
-            </div>
-        </template>
+                <template #item.to_plant_sloc="{ item }">
+                    <div class="d-flex flex-column mt-1">
+                        <span class="font-weight-bold text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.receiving_plant }}</span>
+                    </div>
+                    <div class="d-flex flex-column py-1">
+                        <span class="font-weight text-sm">{{ item.sto_transaction_items?.[0]?.sto_transaction?.receiving_sloc }}</span>
+                    </div>
+                </template>
+
+                <template v-slot:[`item.tare_weight`]="{ item }">
+                    <span>
+                        {{ Number(item.tare_weight ?? 0).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2
+                        }) }} KG
+                    </span>
+                </template>
+
+                <template v-slot:[`item.net_weight`]="{ item }">
+                    <v-chip v-if="item.outgoing_net_weight === null || item.outgoing_net_weight === undefined || item.outgoing_net_weight === 0" color="warning" small>
+                        PENDING
+                    </v-chip>
+                    <span v-else>
+                        {{ Number(item.outgoing_net_weight).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2
+                        }) }} KG
+                    </span>
+                </template>
+
+
+                <template v-slot:[`item.gr_remaining_qty`]="{ item }">
+                    <span>
+                        {{ Number(item.gr_current_quantity ?? 0).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2
+                        }) }}
+                    </span>
+                </template>
+
+                <template #item.uom="{ item }">
+                    {{ item.commercial_uom?.commercial_uom }}
+                </template>
+
+                <template #item.created_at="{ item }">
+                    {{ item.created_at ? moment(item.created_at).format('M/D/YY h:mm A') : '' }}
+                </template>
+
+                <!-- Actions -->
+                <template #item.action="{ item }">
+                    <div class="d-flex justify-center gap-1">
+                        <v-menu location="end">
+                            <template v-slot:activator="{ props }">
+                                <v-btn icon="ri-more-2-line" variant="text" v-bind="props" color="grey"></v-btn>
+                            </template>
+                            <v-list>
+                                <v-list-item :disabled="isFinalizedScale(item)" prepend-icon="ri-add-box-line" @click="handleAction(item, 'assign_pallets')">Assign Pallets</v-list-item>
+                                <v-list-item prepend-icon="ri-stack-line"  @click="handleAction(item, 'view_reserved_pallets')">View Reserved Pallets</v-list-item>
+                                <v-list-item
+                                    v-if="item.batch_pick_status === 'Batch Picked' && (authUserCan('can.sto.assign.truckscale') || authStore.user?.is_super_admin)"
+                                    prepend-icon="ri-scales-3-line"
+                                    @click="handleAction(item, 'assign_truckscale')"
+                                >
+                                    Assign Truckscale
+                                </v-list-item>
+                            </v-list>
+                        </v-menu>
+                    </div>
+                </template>
             </VDataTableServer>
             <div v-else>
                 <v-alert v-if="floorscaleError" type="error" variant="tonal" class="mb-4">
@@ -1048,6 +1056,7 @@ defineExpose({
                     <v-btn variant="text" size="small" @click="loadFloorscaleItems()">Retry</v-btn>
                 </v-alert>
                 <VDataTableServer
+                    v-model:page="floorscalePage"
                     v-model:items-per-page="floorscaleItemsPerPage"
                     :items-per-page-options="[25, 50, 100]"
                     fixed-header
@@ -1064,7 +1073,7 @@ defineExpose({
                                 <v-btn icon="ri-more-2-line" variant="text" v-bind="menuProps" color="grey" aria-label="Floorscale request actions" />
                             </template>
                             <v-list>
-                                <v-list-item :disabled="isFinalizedScale(item)" prepend-icon="ri-add-box-line" @click="handleAction(item, 'assign_pallets', 'floorscale')">Assign Pallets</v-list-item>
+                                <v-list-item :disabled="isPalletAssignmentBlocked(item, 'floorscale')" prepend-icon="ri-add-box-line" @click="handleAction(item, 'assign_pallets', 'floorscale')">Assign Pallets</v-list-item>
                                 <v-list-item prepend-icon="ri-stack-line" @click="handleAction(item, 'view_reserved_pallets', 'floorscale')">View Reserved Pallets</v-list-item>
                             </v-list>
                         </v-menu>
@@ -1077,13 +1086,13 @@ defineExpose({
                         <v-chip size="small" color="primary" variant="tonal">{{ item.status || '-' }}</v-chip>
                     </template>
                     <template #item.batch_picked="{ item }">
-                        <i v-if="item.sto_transactions?.[0]?.active_items?.length > 0" style="font-size: 30px; background-color: green;"
+                        <i v-if="item.sto_transactions?.length > 0" style="font-size: 30px; background-color: green;"
                                                 class="ri-checkbox-circle-line"></i>
                         <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
                     </template>
 
                     <template #item.is_final="{ item }">
-                        <i v-if="item.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
+                        <i v-if="item.truckscale?.final_indicator === 'X'" style="font-size: 30px; background-color: green;"
                                                 class="ri-checkbox-circle-line"></i>
                         <i v-else style="font-size: 30px; background-color: #FF4C51;" class="ri-close-circle-line"></i>
                     </template>
@@ -1095,7 +1104,7 @@ defineExpose({
                             </v-chip>
                             
                             <v-chip color="primary" class="mt-1" label small>
-                                &nbsp;&nbsp;&nbsp;Loaded: <span class="font-weight-bold ml-1">{{ getFloorscaleReservedPallets(item).filter(pallet => pallet.is_loaded).length }}</span>
+                                &nbsp;&nbsp;&nbsp;Loaded: <span class="font-weight-bold ml-1">{{ getReservedPallets(item).filter(pallet => pallet.is_loaded && !pallet.cancel_material_document).length }}</span>
                             </v-chip>
                         </div>
                     </template>
@@ -1312,7 +1321,7 @@ defineExpose({
                                 <td>{{ pallet.mfg_date ? moment(pallet.mfg_date).format('YYYY-MM-DD') : '-' }}</td>
                                 <td class="text-center">{{ pallet.quantity ?? '-' }} {{ pallet.uom || '' }}</td>
                                 <td class="text-center">
-                                    {{ pallet.truckscale_no ? 'Truckscale' : (pallet.floor_scale_request_reference || pallet.reference_no) ? 'Floor Scale' : '-' }}
+                                    {{ pallet.truckscale_no ? 'Truckscale' : (pallet.floor_scale_request_reference) ? 'Floor Scale' : '-' }}
                                 </td>
                                 <td class="text-center">
                                     <v-chip v-if="pallet.truckscale_no || pallet.floor_scale_request_reference" color="primary" label size="small">
@@ -1445,6 +1454,7 @@ defineExpose({
                             <th class="text-center">Bin Location</th>
                             <th class="text-center">Layer</th>
                             <th class="text-center">Loaded</th>
+                            <th>Cancellation</th>
                             <th>TR #</th>
                             <th>TO #</th>
                         </tr>
@@ -1488,6 +1498,15 @@ defineExpose({
                                     variant="tonal"
                                     size="small"
                                 >{{ item.is_loaded ? 'LOADED' : 'NOT LOADED' }}</v-chip>
+                            </td>
+                            <td>
+                                <div v-if="item.cancel_material_document" class="d-flex flex-column align-start py-2 ga-1">
+                                    <v-chip color="error" variant="tonal" size="small" prepend-icon="ri-close-circle-line">
+                                        Cancelled
+                                    </v-chip>
+                                    <span class="text-caption text-medium-emphasis">{{ item.cancel_material_document }}</span>
+                                </div>
+                                <span v-else class="text-medium-emphasis">Not cancelled</span>
                             </td>
                             <td>{{ item.transfer_request?.transfer_request_id || '-' }}</td>
                             <td>{{ item.transfer_request?.transfer_order?.transfer_order_id || '-' }}</td>

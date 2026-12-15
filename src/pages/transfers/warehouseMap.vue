@@ -245,16 +245,21 @@ const deliveryReservedPallets = inventory => {
     );
 };
 
+const stoReservationItems = inventory => Array.isArray(inventory?.sto_transaction_items)
+    ? inventory.sto_transaction_items
+    : (inventory?.sto_transaction_items ? [inventory.sto_transaction_items] : []);
+
+const activeStoReservationItems = items => items.filter(item => item && !item.cancel_material_document);
+
 const activeReservedPallets = (inventory) => {
     const reservations = [];
     reservations.push(...deliveryReservedPallets(inventory)
         .map(pallet => ({ ...pallet, reservation_type: 'delivery' })));
 
-    const stoItems = Array.isArray(inventory?.sto_transaction_items)
-        ? inventory.sto_transaction_items
-        : (inventory?.sto_transaction_items ? [inventory.sto_transaction_items] : []);
-    if (stoItems.length || isReservationFlagSet(inventory?.is_sto_reserved)) {
-        const latestStoItem = stoItems.reduce((latest, item) => {
+    const stoItems = stoReservationItems(inventory);
+    const activeStoItems = activeStoReservationItems(stoItems);
+    if (activeStoItems.length || (!stoItems.length && isReservationFlagSet(inventory?.is_sto_reserved))) {
+        const latestStoItem = activeStoItems.reduce((latest, item) => {
             if (!latest) return item;
             const latestTime = Date.parse(latest.created_at ?? latest.updated_at ?? '') || Number(latest.id) || 0;
             const itemTime = Date.parse(item.created_at ?? item.updated_at ?? '') || Number(item.id) || 0;
@@ -271,8 +276,13 @@ const activeReservedPallets = (inventory) => {
     return reservations;
 };
 
-const isInventoryReserved = inventory =>
-    isReservationFlagSet(inventory?.is_reserved) || isReservationFlagSet(inventory?.is_sto_reserved);
+const isInventoryReserved = inventory => {
+    const stoItems = stoReservationItems(inventory);
+    return isReservationFlagSet(inventory?.is_reserved)
+        || (stoItems.length
+            ? activeStoReservationItems(stoItems).length > 0
+            : isReservationFlagSet(inventory?.is_sto_reserved));
+};
 
 const reservedPalletQuantity = (pallet) => {
     return Number(pallet?.total_qty ?? 0);
