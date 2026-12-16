@@ -309,7 +309,6 @@ defineExpose({
                         path: `/shipments/${item.shipment_number}`,
                         query: { reader_id: item.reader_id, bay_no: item.bay_no  }
                     }"
-                    :disabled="item.load_end_date ? false : true"
                     color="primary"
                     variant="outlined"
                     size="small"
